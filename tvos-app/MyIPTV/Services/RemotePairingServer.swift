@@ -5,15 +5,17 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import UIKit
 
-// MARK: - Local Wi-Fi Web Pairing Server + QR Code Generator for Effortless Apple TV Login
+// MARK: - Local Wi-Fi Web Pairing Server (Supports BOTH Xtream Live TV AND Prehraj.to Premium Login via QR!)
 
 public struct PairedCredentialsPayload: Sendable {
+    public let mode: String // "xtream" or "prehrajto"
     public let displayName: String
     public let serverURL: String
     public let username: String
     public let password: String
     public let m3uURL: String
-    public let tmdbKey: String
+    public let prehrajEmail: String
+    public let prehrajPassword: String
 }
 
 @MainActor
@@ -72,12 +74,14 @@ public final class RemotePairingServer {
             let bodyPart = request.components(separatedBy: "\r\n\r\n").dropFirst().joined(separator: "\r\n\r\n")
             let params = Self.parseFormURLEncoded(bodyPart)
             let payload = PairedCredentialsPayload(
+                mode: params["mode"] ?? "xtream",
                 displayName: params["name"] ?? "",
                 serverURL: params["server"] ?? "",
                 username: params["username"] ?? "",
                 password: params["password"] ?? "",
                 m3uURL: params["m3u"] ?? "",
-                tmdbKey: params["tmdb"] ?? ""
+                prehrajEmail: params["pt_email"] ?? "",
+                prehrajPassword: params["pt_password"] ?? ""
             )
 
             if let handler = onCredentialsReceived {
@@ -94,7 +98,6 @@ public final class RemotePairingServer {
             return
         }
 
-        // Serve Liquid Glass Mobile/PC Pairing Page
         sendHTTPResponse(status: "200 OK", contentType: "text/html; charset=utf-8", body: Self.pairingHTMLPage, on: connection)
     }
 
@@ -108,8 +111,6 @@ public final class RemotePairingServer {
         })
     }
 
-    // MARK: - QR Code Image Generation
-
     public static func makeQRCodeImage(from string: String) -> UIImage? {
         let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
@@ -120,8 +121,6 @@ public final class RemotePairingServer {
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
-
-    // MARK: - Helpers
 
     public static func localWiFiIPv4() -> String? {
         var address: String?
@@ -183,29 +182,34 @@ public final class RemotePairingServer {
     <head>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>myiptv. — Prihlásenie Apple TV</title>
+      <title>myiptv. — Apple TV Prihlásenie</title>
       <style>
         * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
         body {
-          margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+          margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 18px;
           background: radial-gradient(circle at 20% 15%, #1e1646 0%, #07080f 65%); color: #fff;
         }
         .glass {
-          width: min(460px, 100%); padding: 28px; border-radius: 26px;
+          width: min(470px, 100%); padding: 26px; border-radius: 26px;
           background: rgba(255,255,255,0.06); backdrop-filter: blur(24px);
           border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 24px 60px rgba(0,0,0,0.65);
         }
-        h1 { margin: 0 0 6px; font-size: 24px; }
-        p { margin: 0 0 20px; color: rgba(255,255,255,0.68); font-size: 14px; line-height: 1.45; }
-        label { display: block; font-size: 12.5px; color: rgba(255,255,255,0.75); margin: 12px 0 5px; font-weight: 600; }
+        h1 { margin: 0 0 6px; font-size: 23px; }
+        p { margin: 0 0 18px; color: rgba(255,255,255,0.66); font-size: 13.5px; line-height: 1.45; }
+        .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+        .tab {
+          padding: 11px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.16);
+          background: rgba(255,255,255,0.06); color: #fff; font-weight: 700; cursor: pointer; font-size: 13.5px;
+        }
+        .tab.active { background: #7c5cff; border-color: #a78bfa; }
+        label { display: block; font-size: 12.5px; color: rgba(255,255,255,0.75); margin: 11px 0 5px; font-weight: 600; }
         input {
           width: 100%; padding: 13px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.16);
           background: rgba(0,0,0,0.38); color: #fff; font-size: 15px; outline: none;
         }
         input:focus { border-color: #8b5cf6; }
-        .or { text-align: center; margin: 16px 0 6px; font-size: 12px; color: rgba(255,255,255,0.45); text-transform: uppercase; letter-spacing: 1px; }
-        button {
-          width: 100%; margin-top: 20px; padding: 15px; border: none; border-radius: 99px;
+        button.submit {
+          width: 100%; margin-top: 18px; padding: 15px; border: none; border-radius: 99px;
           background: linear-gradient(135deg, #8b5cf6, #6d28d9); color: #fff; font-size: 16px; font-weight: 700;
           cursor: pointer; box-shadow: 0 8px 28px rgba(124,92,255,0.45);
         }
@@ -215,40 +219,48 @@ public final class RemotePairingServer {
     <body>
       <div class="glass">
         <h1>myiptv. Apple TV</h1>
-        <p>Vložte prihlasovacie údaje svojho Xtream Codes poskytovateľa (alebo celú M3U linku) — Apple TV sa okamžite prihlási.</p>
+        <p>Prihlásenie bez písania na ovládači — vyber službu a odošli údaje priamo do TV.</p>
+        <div class="tabs">
+          <button type="button" class="tab active" id="tXtream" onclick="setMode('xtream')">Live TV (Xtream)</button>
+          <button type="button" class="tab" id="tPT" onclick="setMode('prehrajto')">Prehraj.to Premium</button>
+        </div>
         <form id="f">
-          <label>Názov playlistu (voliteľné)</label>
-          <input name="name" placeholder="Napr. Môj IPTV" />
-
-          <label>Rýchle vloženie celej M3U URL (automaticky vyplní údaje)</label>
-          <input name="m3u" id="m3u" placeholder="http://server:8080/get.php?username=...&password=..." />
-
-          <div class="or">— alebo zadajte Xtream údaje —</div>
-
-          <label>Server URL</label>
-          <input name="server" id="server" placeholder="http://server.tv:8080" />
-
-          <label>Username (Meno)</label>
-          <input name="username" id="username" placeholder="Používateľské meno" autocapitalize="none" />
-
-          <label>Password (Heslo)</label>
-          <input name="password" id="password" type="password" placeholder="Heslo" />
-
-          <label>TMDB API Key (voliteľné pre 4K SK metadáta)</label>
-          <input name="tmdb" placeholder="Voliteľný TMDB kľúč" />
-
-          <button type="submit" id="btn">Odoslať do Apple TV</button>
+          <input type="hidden" name="mode" id="mode" value="xtream" />
+          <div id="secXtream">
+            <label>Rýchle vloženie celej M3U linky (voliteľné)</label>
+            <input name="m3u" id="m3u" placeholder="http://server:8080/get.php?username=...&password=..." />
+            <label>Server URL (HTTP aj HTTPS)</label>
+            <input name="server" id="server" placeholder="http://server.tv:8080" />
+            <label>Username</label>
+            <input name="username" id="username" placeholder="Používateľské meno" autocapitalize="none" />
+            <label>Password</label>
+            <input name="password" id="password" type="password" placeholder="Heslo" />
+            <label>Názov playlistu (voliteľné)</label>
+            <input name="name" placeholder="Napr. Moja Live TV" />
+          </div>
+          <div id="secPT" style="display:none;">
+            <label>Prehraj.to E-mail</label>
+            <input name="pt_email" placeholder="vas@email.sk" autocapitalize="none" />
+            <label>Prehraj.to Heslo</label>
+            <input name="pt_password" type="password" placeholder="Heslo k Prehraj.to" />
+          </div>
+          <button type="submit" class="submit" id="btn">Odoslať do Apple TV</button>
           <div id="msg"></div>
         </form>
       </div>
       <script>
+        function setMode(m) {
+          document.getElementById('mode').value = m;
+          document.getElementById('secXtream').style.display = m === 'xtream' ? 'block' : 'none';
+          document.getElementById('secPT').style.display = m === 'prehrajto' ? 'block' : 'none';
+          document.getElementById('tXtream').classList.toggle('active', m === 'xtream');
+          document.getElementById('tPT').classList.toggle('active', m === 'prehrajto');
+        }
         document.getElementById('m3u').addEventListener('input', (e) => {
           try {
             const u = new URL(e.target.value.trim());
-            const user = u.searchParams.get('username');
-            const pass = u.searchParams.get('password');
-            if (user) document.getElementById('username').value = user;
-            if (pass) document.getElementById('password').value = pass;
+            if (u.searchParams.get('username')) document.getElementById('username').value = u.searchParams.get('username');
+            if (u.searchParams.get('password')) document.getElementById('password').value = u.searchParams.get('password');
             document.getElementById('server').value = u.origin;
           } catch (_) {}
         });
@@ -258,16 +270,16 @@ public final class RemotePairingServer {
           const msg = document.getElementById('msg');
           btn.disabled = true;
           msg.style.color = '#c4b5fd';
-          msg.textContent = 'Overujem a načítavam kanály v Apple TV…';
+          msg.textContent = 'Odosielam a overujem v Apple TV…';
           try {
             const body = new URLSearchParams(new FormData(e.target)).toString();
             const res = await fetch('/login', { method: 'POST', headers: {'Content-Type':'application/x-www-form-urlencoded'}, body });
             const data = await res.json();
             msg.style.color = data.ok ? '#4ade80' : '#f87171';
-            msg.textContent = data.message || (data.ok ? 'Hotovo! Pozrite sa na obrazovku Apple TV.' : 'Chyba prihlásenia.');
+            msg.textContent = data.message || (data.ok ? 'Úspešne prihlásené!' : 'Chyba prihlásenia.');
           } catch (err) {
             msg.style.color = '#f87171';
-            msg.textContent = 'Spojenie prerušené: ' + err.message;
+            msg.textContent = 'Chyba spojenia: ' + err.message;
           } finally {
             btn.disabled = false;
           }

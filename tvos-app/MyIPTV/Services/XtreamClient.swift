@@ -9,7 +9,6 @@ public enum XtreamCredentialsParser {
         public var password: String
     }
 
-    /// Parses a full M3U URL like `http://host:8080/get.php?username=abc&password=123`
     public static func parseM3ULink(_ rawLink: String) -> ParsedCredentials? {
         let trimmed = rawLink.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -27,7 +26,6 @@ public enum XtreamCredentialsParser {
         return ParsedCredentials(serverURL: origin, username: user, password: pass)
     }
 
-    /// Normalizes user-entered server URL (`server.tv:8080` -> `http://server.tv:8080`)
     public static func normalizeServerURL(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "" }
@@ -46,7 +44,7 @@ public enum XtreamCredentialsParser {
     }
 }
 
-// MARK: - Resilient Xtream Codes DTOs (Handles String/Int/Null quirks across all Xtream panels)
+// MARK: - Resilient Xtream Codes DTOs (Live TV & EPG Only — Zero VOD / Series Overhead!)
 
 public struct FlexibleString: Decodable, Hashable, Sendable {
     public let value: String
@@ -65,21 +63,6 @@ public struct FlexibleString: Decodable, Hashable, Sendable {
     }
 }
 
-public struct FlexibleStringArray: Decodable, Hashable, Sendable {
-    public let values: [String]
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let arr = try? container.decode([String].self) {
-            self.values = arr.filter { !$0.isEmpty }
-        } else if let single = try? container.decode(String.self), !single.isEmpty {
-            self.values = [single]
-        } else {
-            self.values = []
-        }
-    }
-}
-
 public struct FlexibleInt: Decodable, Hashable, Sendable {
     public let value: Int
 
@@ -91,24 +74,6 @@ public struct FlexibleInt: Decodable, Hashable, Sendable {
             self.value = parsed
         } else if let dblVal = try? container.decode(Double.self) {
             self.value = Int(dblVal)
-        } else {
-            self.value = 0
-        }
-    }
-}
-
-public struct FlexibleDouble: Decodable, Hashable, Sendable {
-    public let value: Double
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let dblVal = try? container.decode(Double.self) {
-            self.value = dblVal
-        } else if let intVal = try? container.decode(Int.self) {
-            self.value = Double(intVal)
-        } else if let strVal = try? container.decode(String.self),
-                  let parsed = Double(strVal.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) {
-            self.value = parsed
         } else {
             self.value = 0
         }
@@ -169,50 +134,6 @@ struct XtreamLiveStreamDTO: Decodable {
     }
 }
 
-struct XtreamVODStreamDTO: Decodable {
-    let streamID: FlexibleInt?
-    let name: FlexibleString?
-    let streamIcon: FlexibleString?
-    let rating: FlexibleDouble?
-    let added: FlexibleString?
-    let categoryID: FlexibleString?
-    let containerExtension: FlexibleString?
-    let tmdbID: FlexibleInt?
-
-    enum CodingKeys: String, CodingKey {
-        case name, rating, added
-        case streamID = "stream_id"
-        case streamIcon = "stream_icon"
-        case categoryID = "category_id"
-        case containerExtension = "container_extension"
-        case tmdbID = "tmdb"
-    }
-}
-
-struct XtreamSeriesDTO: Decodable {
-    let seriesID: FlexibleInt?
-    let name: FlexibleString?
-    let cover: FlexibleString?
-    let plot: FlexibleString?
-    let cast: FlexibleString?
-    let director: FlexibleString?
-    let genre: FlexibleString?
-    let releaseDate: FlexibleString?
-    let rating: FlexibleDouble?
-    let categoryID: FlexibleString?
-    let backdropPath: FlexibleStringArray?
-    let youtubeTrailer: FlexibleString?
-
-    enum CodingKeys: String, CodingKey {
-        case name, cover, plot, cast, director, genre, rating
-        case seriesID = "series_id"
-        case releaseDate = "releaseDate"
-        case categoryID = "category_id"
-        case backdropPath = "backdrop_path"
-        case youtubeTrailer = "youtube_trailer"
-    }
-}
-
 struct XtreamEPGWrapperDTO: Decodable {
     let epgListings: [XtreamEPGItemDTO]?
 
@@ -254,7 +175,7 @@ public enum XtreamError: LocalizedError {
     }
 }
 
-// MARK: - Xtream Codes Client Actor
+// MARK: - Xtream Codes Client Actor (Exclusively Live TV, Sports & EPG / Catch-up)
 
 public actor XtreamClient {
     private let session: URLSession
@@ -262,7 +183,7 @@ public actor XtreamClient {
     public init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 90
+        config.timeoutIntervalForResource = 60
         config.httpAdditionalHeaders = [
             "User-Agent": "IPTVSmartersPro/1.1.1 (AppleTV; tvOS 17.0)",
             "Accept": "application/json, */*"
@@ -331,138 +252,6 @@ public actor XtreamClient {
         return (categories, items)
     }
 
-    public func fetchVODCatalog(account: XtreamProviderAccount) async throws -> ([MediaCategory], [MediaItem]) {
-        async let categoriesData = fetchRaw(account: account, action: "get_vod_categories")
-        async let streamsData = fetchRaw(account: account, action: "get_vod_streams")
-
-        let catDTOs = (try? JSONDecoder().decode([XtreamCategoryDTO].self, from: try await categoriesData)) ?? []
-        let streamDTOs = (try? JSONDecoder().decode([XtreamVODStreamDTO].self, from: try await streamsData)) ?? []
-
-        let categories = catDTOs.compactMap { dto -> MediaCategory? in
-            let name = dto.categoryName.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return nil }
-            return MediaCategory(
-                providerID: account.id,
-                rawCategoryID: dto.categoryID.value,
-                name: name,
-                kind: .movie,
-                isAdultOrRestricted: Self.detectRestrictedCategory(name)
-            )
-        }
-
-        let catLookup = Dictionary(uniqueKeysWithValues: categories.map { ($0.rawCategoryID, $0.name) })
-        let items: [MediaItem] = streamDTOs.compactMap { dto in
-            guard let id = dto.streamID?.value, id > 0 else { return nil }
-            let rawName = dto.name?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !rawName.isEmpty else { return nil }
-            let (cleanTitle, extractedYear) = Self.extractYear(from: rawName)
-            let rawCat = dto.categoryID?.value ?? "all"
-            let catName = catLookup[rawCat] ?? "Movies"
-            let icon = dto.streamIcon?.value
-            let ext = dto.containerExtension?.value
-            return MediaItem(
-                providerID: account.id,
-                providerName: account.displayName,
-                streamID: id,
-                kind: .movie,
-                title: cleanTitle,
-                year: extractedYear,
-                genres: [catName],
-                categoryID: rawCat,
-                synopsis: catName,
-                posterURL: icon?.isEmpty == false ? icon : nil,
-                backdropURL: icon?.isEmpty == false ? icon : nil,
-                rating: dto.rating?.value,
-                containerExtension: (ext?.isEmpty == false) ? ext! : "mp4",
-                tmdbID: dto.tmdbID?.value,
-                addedTimestamp: Double(dto.added?.value ?? "") ?? 0
-            )
-        }
-
-        return (categories, items)
-    }
-
-    public func fetchSeriesCatalog(account: XtreamProviderAccount) async throws -> ([MediaCategory], [MediaItem]) {
-        async let categoriesData = fetchRaw(account: account, action: "get_series_categories")
-        async let seriesData = fetchRaw(account: account, action: "get_series")
-
-        let catDTOs = (try? JSONDecoder().decode([XtreamCategoryDTO].self, from: try await categoriesData)) ?? []
-        let seriesDTOs = (try? JSONDecoder().decode([XtreamSeriesDTO].self, from: try await seriesData)) ?? []
-
-        let categories = catDTOs.compactMap { dto -> MediaCategory? in
-            let name = dto.categoryName.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return nil }
-            return MediaCategory(
-                providerID: account.id,
-                rawCategoryID: dto.categoryID.value,
-                name: name,
-                kind: .series,
-                isAdultOrRestricted: Self.detectRestrictedCategory(name)
-            )
-        }
-
-        let catLookup = Dictionary(uniqueKeysWithValues: categories.map { ($0.rawCategoryID, $0.name) })
-        let items: [MediaItem] = seriesDTOs.compactMap { dto in
-            guard let id = dto.seriesID?.value, id > 0 else { return nil }
-            let rawName = dto.name?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !rawName.isEmpty else { return nil }
-            let rawCat = dto.categoryID?.value ?? "all"
-            let catName = catLookup[rawCat] ?? "Series"
-            let parsedGenres = dto.genre?.value
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty } ?? []
-            let genres = parsedGenres.isEmpty ? [catName] : parsedGenres
-            let releaseStr = dto.releaseDate?.value ?? ""
-            let year = releaseStr.count >= 4 ? String(releaseStr.prefix(4)) : nil
-            let cover = dto.cover?.value
-            let backdrop = dto.backdropPath?.values.first ?? cover
-
-            return MediaItem(
-                providerID: account.id,
-                providerName: account.displayName,
-                streamID: id,
-                kind: .series,
-                title: rawName,
-                year: year,
-                genres: [catName] + genres.filter { $0 != catName },
-                categoryID: rawCat,
-                synopsis: dto.plot?.value ?? "",
-                posterURL: cover?.isEmpty == false ? cover : nil,
-                backdropURL: backdrop?.isEmpty == false ? backdrop : nil,
-                rating: dto.rating?.value,
-                cast: dto.cast?.value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } ?? [],
-                director: dto.director?.value,
-                trailerYouTubeKey: dto.youtubeTrailer?.value
-            )
-        }
-
-        return (categories, items)
-    }
-
-    // Fetch first playable episode when user hits Play on a Series
-    public func fetchFirstSeriesEpisodeID(account: XtreamProviderAccount, seriesID: Int) async throws -> (Int, String)? {
-        let data = try await fetchRaw(
-            account: account,
-            action: "get_series_info",
-            extraQuery: [URLQueryItem(name: "series_id", value: String(seriesID))]
-        )
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let episodesDict = json["episodes"] as? [String: Any] else {
-            return nil
-        }
-        let sortedSeasonKeys = episodesDict.keys.sorted { (Int($0) ?? 999) < (Int($1) ?? 999) }
-        for key in sortedSeasonKeys {
-            if let epList = episodesDict[key] as? [[String: Any]], let firstEp = epList.first {
-                let rawID = firstEp["id"]
-                let epID = (rawID as? Int) ?? Int((rawID as? String) ?? "") ?? 0
-                let ext = (firstEp["container_extension"] as? String) ?? "mp4"
-                if epID > 0 { return (epID, ext) }
-            }
-        }
-        return nil
-    }
-
     public func fetchChannelEPG(account: XtreamProviderAccount, streamID: Int) async throws -> [EPGProgram] {
         let data = try await fetchRaw(
             account: account,
@@ -486,8 +275,6 @@ public actor XtreamClient {
         }
     }
 
-    // MARK: Stream URL Builders
-
     public nonisolated static func buildPlaybackURL(
         for item: MediaItem,
         account: XtreamProviderAccount,
@@ -496,18 +283,8 @@ public actor XtreamClient {
         let base = XtreamCredentialsParser.normalizeServerURL(account.serverURL)
         let u = account.username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account.username
         let p = account.password.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account.password
-
-        switch item.kind {
-        case .live:
-            let ext = (!forceHLSFallback && account.preferMPEGTSForLive) ? "ts" : "m3u8"
-            return URL(string: "\(base)/live/\(u)/\(p)/\(item.streamID).\(ext)")
-        case .movie:
-            return URL(string: "\(base)/movie/\(u)/\(p)/\(item.streamID).\(item.containerExtension)")
-        case .series, .episode:
-            return URL(string: "\(base)/series/\(u)/\(p)/\(item.streamID).\(item.containerExtension)")
-        case .catchup:
-            return URL(string: "\(base)/live/\(u)/\(p)/\(item.streamID).m3u8")
-        }
+        let ext = (!forceHLSFallback && account.preferMPEGTSForLive) ? "ts" : "m3u8"
+        return URL(string: "\(base)/live/\(u)/\(p)/\(item.streamID).\(ext)")
     }
 
     public nonisolated static func buildCatchupURL(
@@ -525,8 +302,6 @@ public actor XtreamClient {
         let p = account.password.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account.password
         return URL(string: "\(base)/timeshift/\(u)/\(p)/\(program.durationMinutes)/\(startStamp)/\(program.channelStreamID).\(ext)")
     }
-
-    // MARK: Helpers
 
     private func buildAPIURL(
         account: XtreamProviderAccount,
@@ -579,19 +354,5 @@ public actor XtreamClient {
         let lower = name.lowercased()
         let markers = ["18+", "xxx", "adult", "erot", "for adults"]
         return markers.contains { lower.contains($0) }
-    }
-
-    private nonisolated static func extractYear(from rawName: String) -> (String, String?) {
-        let pattern = #"\s*[\(\[](\d{4})[\)\]]\s*$"#
-        if let regex = try? NSRegularExpression(pattern: pattern),
-           let match = regex.firstMatch(in: rawName, range: NSRange(rawName.startIndex..., in: rawName)),
-           let yearRange = Range(match.range(at: 1), in: rawName),
-           let fullMatchRange = Range(match.range, in: rawName) {
-            let year = String(rawName[yearRange])
-            var clean = rawName
-            clean.removeSubrange(fullMatchRange)
-            return (clean.trimmingCharacters(in: .whitespaces), year)
-        }
-        return (rawName, nil)
     }
 }

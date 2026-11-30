@@ -109,6 +109,7 @@ public struct UnifiedVideoPlayerView: View {
         if backend == .vlcEngine {
             TVVLCPlayerRepresentable(
                 url: request.streamURL,
+                subtitleURLs: request.externalSubtitles.map(\.url),
                 startPosition: request.startPositionSeconds,
                 isLive: request.item.kind == .live && request.catchupProgram == nil,
                 onTimeUpdate: { pos, dur in
@@ -163,7 +164,7 @@ public struct UnifiedVideoPlayerView: View {
                                 .background(Color.red.opacity(0.85), in: Capsule())
                         }
 
-                        Text(backend.rawValue)
+                        Text("\(request.sourceBadge) • \(backend.rawValue)")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.85))
                             .padding(.horizontal, 12)
@@ -473,6 +474,7 @@ private struct TVOSAVPlayerRepresentable: UIViewControllerRepresentable {
 #if canImport(VLCKit)
 private struct TVVLCPlayerRepresentable: UIViewControllerRepresentable {
     let url: URL
+    let subtitleURLs: [URL]
     let startPosition: Double
     let isLive: Bool
     let onTimeUpdate: (Double, Double) -> Void
@@ -488,11 +490,14 @@ private struct TVVLCPlayerRepresentable: UIViewControllerRepresentable {
         let media = VLCMedia(url: url)
         media.addOptions([
             "network-caching": isLive ? 1500 : 2500,
-            "http-user-agent": "IPTVSmartersPro/1.1.1",
+            "http-user-agent": "Mozilla/5.0 (AppleTV; tvOS 17.0)",
             "http-reconnect": 1,
             "deinterlace": isLive ? 1 : 0
         ])
         player.media = media
+        for (idx, subURL) in subtitleURLs.enumerated() {
+            _ = player.addPlaybackSlave(subURL, type: .subtitle, enforce: idx == 0)
+        }
         player.play()
 
         context.coordinator.attach(player: player, startPosition: startPosition)

@@ -24,8 +24,7 @@ public struct RootAppleTVShellView: View {
         @Bindable var bindableState = appState
 
         Group {
-            if !appState.hasConfiguredProviders {
-                // Direct Liquid Glass Xtream Login + QR Pairing (Zero Demo Channels!)
+            if appState.shouldShowInitialLogin {
                 XtreamLoginView()
             } else {
                 ZStack {
@@ -37,11 +36,10 @@ public struct RootAppleTVShellView: View {
                             ArtworkImageView(urlString: backdrop)
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .clipped()
-                                .opacity(appState.selectedTab == .home ? 0.62 : 0.28)
+                                .opacity(appState.selectedTab == .home ? 0.56 : 0.24)
                                 .blur(radius: appState.selectedTab == .home ? 6 : 28)
                                 .animation(.easeInOut(duration: 0.45), value: appState.ambientBackdropURL)
                         } else {
-                            // Subtle Liquid Aurora Glow when no artwork is set
                             Circle()
                                 .fill(BrandTheme.accentViolet.opacity(0.18))
                                 .frame(width: 820, height: 820)
@@ -52,8 +50,8 @@ public struct RootAppleTVShellView: View {
                         LinearGradient(
                             colors: [
                                 BrandTheme.deepBackground.opacity(0.96),
-                                BrandTheme.deepBackground.opacity(0.62),
-                                BrandTheme.deepBackground.opacity(0.28)
+                                BrandTheme.deepBackground.opacity(0.66),
+                                BrandTheme.deepBackground.opacity(0.32)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -61,7 +59,7 @@ public struct RootAppleTVShellView: View {
 
                         LinearGradient(
                             colors: [
-                                BrandTheme.deepBackground.opacity(0.84),
+                                BrandTheme.deepBackground.opacity(0.85),
                                 Color.clear,
                                 BrandTheme.deepBackground.opacity(0.90),
                                 BrandTheme.deepBackground
@@ -83,26 +81,29 @@ public struct RootAppleTVShellView: View {
                                 HomeScreenView()
                             case .liveTV:
                                 EPGTimelineView()
-                            case .movies:
-                                CatalogBrowseView(mode: .movies)
-                            case .series:
-                                CatalogBrowseView(mode: .series)
                             case .sports:
                                 CatalogBrowseView(mode: .sports)
+                            case .prehrajTo:
+                                PrehrajToKodiView()
                             case .library:
                                 CatalogBrowseView(mode: .library)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onExitCommand {
-                            // Pressing Menu/Back inside content smoothly jumps focus back to Top Bar!
                             isTopBarFocused = true
                         }
                     }
 
-                    // Custom Dark Smoked Liquid Glass Full-Screen Overlays (Zero White tvOS Sheets!)
-                    if let detailItem = appState.activeDetailItem {
-                        MediaDetailOverlayView(item: detailItem)
+                    // Kodi Series Seasons & Episodes Picker Overlay
+                    if let seriesTitle = appState.activeSeriesEpisodesTitle {
+                        SeriesEpisodesOverlayView(seriesTitle: seriesTitle)
+                            .transition(.opacity)
+                    }
+
+                    // Kodi 2-Line "Vyber stream" Prehraj.to Stream Picker Overlay
+                    if let pickerContext = appState.activeStreamPicker {
+                        PrehrajToStreamPickerOverlay(context: pickerContext)
                             .transition(.opacity)
                     }
 

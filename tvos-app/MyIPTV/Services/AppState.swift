@@ -6,50 +6,66 @@ import Observation
 public final class AppState {
     // Navigation & Ambient UI State
     public var selectedTab: MainTab = .home
+    public var skippedInitialXtreamLogin: Bool = false
     public var ambientBackdropURL: String? = nil
     public var searchQuery: String = ""
-    public var sortOption: SortOption = .recentlyAdded
-    public var selectedMovieCategory: String = "All"
-    public var selectedSeriesCategory: String = "All"
     public var selectedLiveCategory: String = "All"
 
-    // Multi-Profile & Multi-Provider State (Zero Demo Providers!)
+    // Multi-Profile & Xtream Live TV Providers (NO VOD / Series!)
     public var profiles: [UserProfile]
     public var activeProfile: UserProfile
     public var providers: [XtreamProviderAccount] = []
     public var unlockedCategoriesInSession: Set<String> = []
 
-    // Real Synced Catalog & Categories
+    // Live TV Catalog & EPG
     public var liveCategories: [MediaCategory] = []
-    public var movieCategories: [MediaCategory] = []
-    public var seriesCategories: [MediaCategory] = []
-    public var movies: [MediaItem] = []
-    public var series: [MediaItem] = []
     public var liveChannels: [MediaItem] = []
     public var epgByStreamID: [Int: [EPGProgram]] = [:]
 
-    // User Library & Settings
+    // Prehraj.to Account, History, Search & Kodi Stream Picker State
+    public var prehrajAccount = PrehrajToAccount()
+    public var prehrajWatchedHistory: [PrehrajToStreamItem] = []
+    public var prehrajSearchHistory: [String] = []
+    public var savedCatalogFavorites: [CatalogMediaTitle] = []
+    public var trendingMoviesCatalog: [CatalogMediaTitle] = []
+    public var trendingSeriesCatalog: [CatalogMediaTitle] = []
+
+    // Active Kodi Stream Picker Request ("Vyber stream")
+    public struct StreamPickerContext: Identifiable, Hashable {
+        public let id = UUID()
+        public var displayTitle: String
+        public var searchQuery: String
+        public var posterURL: String?
+        public var backdropURL: String?
+    }
+    public var activeStreamPicker: StreamPickerContext?
+    public var activeSeriesEpisodesTitle: CatalogMediaTitle?
+
+    // User Library & Playback State
     public var continueWatching: [WatchProgress] = []
     public var watchlistIDs: Set<String> = []
-    public var tmdbAPIKey: String = ""
     public var preferKSPlayerEngine: Bool = true
     public var isSyncing: Bool = false
     public var syncStatusMessage: String = ""
     public var lastSyncError: String?
 
-    // Custom Liquid Glass Full-Screen Overlays (Replaces bright white tvOS system sheets!)
-    public var activeDetailItem: MediaItem?
+    // Custom Liquid Glass Overlays
     public var activePlaybackRequest: PlaybackRequest?
     public var showProfileOverlay: Bool = false
     public var showSettingsOverlay: Bool = false
     public var showSearchOverlay: Bool = false
 
-    // Wi-Fi QR Pairing Server
+    // Services
     public let pairingServer = RemotePairingServer()
-
+    public let prehrajClient = PrehrajToClient()
+    public let cinemetaClient = CinemetaCatalogClient()
     private let xtreamClient = XtreamClient()
-    private let tmdbClient = TMDBClient()
-    private let storageKey = "sk.myiptv.cleanState.v2"
+    private let storageKey = "sk.myiptv.cleanState.v3"
+
+    public struct SubtitleTrackItem: Hashable, Sendable {
+        public let url: URL
+        public let lang: String
+    }
 
     public struct PlaybackRequest: Identifiable, Hashable {
         public let id = UUID()
@@ -58,36 +74,29 @@ public final class AppState {
         public let fallbackHLSURL: URL?
         public let startPositionSeconds: Double
         public let catchupProgram: EPGProgram?
+        public let externalSubtitles: [SubtitleTrackItem]
+        public let sourceBadge: String
     }
 
     public init() {
-        let defaultProfile = UserProfile(
-            name: "Hlavný",
-            avatarInitial: "H",
-            accentHex: "#8B5CF6",
-            isKidsProfile: false,
-            parentalPin: "1234",
-            lockedCategoryIDs: []
-        )
-        let kidsProfile = UserProfile(
-            name: "Deti",
-            avatarInitial: "D",
-            accentHex: "#38BDF8",
-            isKidsProfile: true,
-            parentalPin: "1234",
-            lockedCategoryIDs: []
-        )
-
+        let defaultProfile = UserProfile(name: "Hlavný", avatarInitial: "H")
+        let kidsProfile = UserProfile(name: "Deti", avatarInitial: "D", accentHex: "#38BDF8", isKidsProfile: true)
         self.profiles = [defaultProfile, kidsProfile]
         self.activeProfile = defaultProfile
 
         loadPersistedState()
         setupPairingCallback()
 
-        if hasConfiguredProviders {
-            Task {
-                await syncAllEnabledProviders()
+        Task {
+            if prehrajAccount.isConfigured {
+                await prehrajClient.updateCredentials(email: prehrajAccount.email, password: prehrajAccount.password)
+                _ = try? await refreshPrehrajPremiumStatus()
             }
+            await loadInitialPrehrajCatalogs()
+        }
+
+        if hasConfiguredProviders {
+            Task { await syncAllEnabledProviders() }
         } else {
             pairingServer.start()
         }
@@ -97,51 +106,27 @@ public final class AppState {
         !providers.isEmpty
     }
 
+    public var shouldShowInitialLogin: Bool {
+        !hasConfiguredProviders && !skippedInitialXtreamLogin
+    }
+
     public var enabledProviderIDs: Set<UUID> {
         Set(providers.filter(\.isEnabled).map(\.id))
     }
 
-    // MARK: - Dynamic Real Provider Categories
+    // MARK: - Live TV & Sports Filtering (Zero Xtream VOD!)
 
     public var liveCategoryNames: [String] {
         let names = liveCategories
-            .filter { enabledProviderIDs.contains($0.providerID) && (!isCategoryRestricted($0) || unlockedCategoriesInSession.contains($0.rawCategoryID)) }
+            .filter { enabledProviderIDs.contains($0.providerID) && (!$0.isAdultOrRestricted || unlockedCategoriesInSession.contains($0.rawCategoryID)) }
             .map(\.name)
-        return ["All"] + deduplicatePreservingOrder(names)
-    }
-
-    public var movieCategoryNames: [String] {
-        let names = movieCategories
-            .filter { enabledProviderIDs.contains($0.providerID) && (!isCategoryRestricted($0) || unlockedCategoriesInSession.contains($0.rawCategoryID)) }
-            .map(\.name)
-        return ["All"] + deduplicatePreservingOrder(names)
-    }
-
-    public var seriesCategoryNames: [String] {
-        let names = seriesCategories
-            .filter { enabledProviderIDs.contains($0.providerID) && (!isCategoryRestricted($0) || unlockedCategoriesInSession.contains($0.rawCategoryID)) }
-            .map(\.name)
-        return ["All"] + deduplicatePreservingOrder(names)
-    }
-
-    public var hasLockedRestrictedCategories: Bool {
-        (liveCategories + movieCategories + seriesCategories).contains {
-            $0.isAdultOrRestricted && !unlockedCategoriesInSession.contains($0.rawCategoryID)
-        }
-    }
-
-    // MARK: - Filtered Collections (Capped for 60fps Siri Remote performance)
-
-    public var visibleMovies: [MediaItem] {
-        filterAndSort(items: movies, categories: movieCategories, selectedCategoryName: selectedMovieCategory)
-    }
-
-    public var visibleSeries: [MediaItem] {
-        filterAndSort(items: series, categories: seriesCategories, selectedCategoryName: selectedSeriesCategory)
+        var seen = Set<String>()
+        let unique = names.filter { seen.insert($0).inserted }
+        return ["All"] + unique
     }
 
     public var visibleLiveChannels: [MediaItem] {
-        let restrictedRawIDs = Set(liveCategories.filter { isCategoryRestricted($0) && !unlockedCategoriesInSession.contains($0.rawCategoryID) }.map(\.rawCategoryID))
+        let restrictedRawIDs = Set(liveCategories.filter { $0.isAdultOrRestricted && !unlockedCategoriesInSession.contains($0.rawCategoryID) }.map(\.rawCategoryID))
         return liveChannels.filter { item in
             guard enabledProviderIDs.contains(item.providerID) else { return false }
             if restrictedRawIDs.contains(item.categoryID) { return false }
@@ -152,107 +137,173 @@ public final class AppState {
         }
     }
 
-    public var sportsLiveAndVOD: [MediaItem] {
-        let sportKeywords = ["sport", "šport", "f1", "ufc", "hokej", "hockey", "football", "futbal", "tenis", "premier", "arena", "nova sport", "canal+"]
-        let all = liveChannels + movies
-        return Array(all.filter { item in
+    public var sportsLiveChannels: [MediaItem] {
+        let sportKeywords = ["sport", "šport", "f1", "ufc", "hokej", "hockey", "football", "futbal", "tenis", "premier", "arena", "nova sport", "canal+", "eurosport", "jojsport", "stvr šport"]
+        return liveChannels.filter { item in
             guard enabledProviderIDs.contains(item.providerID) else { return false }
             let haystack = ([item.title] + item.genres).joined(separator: " ").lowercased()
             return sportKeywords.contains { haystack.contains($0) }
-        }.prefix(240))
-    }
-
-    public var watchlistItems: [MediaItem] {
-        (movies + series + liveChannels).filter { watchlistIDs.contains($0.id) }
-    }
-
-    // MARK: - Parental Lock
-
-    private func isCategoryRestricted(_ cat: MediaCategory) -> Bool {
-        if cat.isAdultOrRestricted { return true }
-        if activeProfile.lockedCategoryIDs.contains(cat.rawCategoryID) { return true }
-        return false
-    }
-
-    public func unlockRestrictedCategories(enteredPIN: String) -> Bool {
-        let expected = activeProfile.parentalPin ?? "1234"
-        guard enteredPIN == expected else { return false }
-        for cat in (liveCategories + movieCategories + seriesCategories) where cat.isAdultOrRestricted {
-            unlockedCategoriesInSession.insert(cat.rawCategoryID)
         }
-        return true
     }
 
-    // MARK: - Watchlist & Progress
+    // MARK: - Prehraj.to Premium Login, Catalogs & Stream Launching
 
-    public func toggleWatchlist(_ item: MediaItem) {
-        if watchlistIDs.contains(item.id) {
-            watchlistIDs.remove(item.id)
+    public func loadInitialPrehrajCatalogs() async {
+        async let movies = cinemetaClient.fetchCatalog(type: "movie", catalogID: "top")
+        async let series = cinemetaClient.fetchCatalog(type: "series", catalogID: "top")
+        self.trendingMoviesCatalog = await movies
+        self.trendingSeriesCatalog = await series
+        if ambientBackdropURL == nil {
+            ambientBackdropURL = trendingMoviesCatalog.first?.background ?? trendingMoviesCatalog.first?.poster
+        }
+    }
+
+    @discardableResult
+    public func loginPrehrajTo(email: String, password: String) async throws -> (isPremium: Bool, daysLeft: Int) {
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = try await prehrajClient.loginAndCheckPremium(email: cleanEmail, password: password)
+        self.prehrajAccount = PrehrajToAccount(
+            email: cleanEmail,
+            password: password,
+            isPremium: status.isPremium,
+            premiumDaysLeft: status.daysLeft,
+            lastVerifiedAt: Date()
+        )
+        persistState()
+        return status
+    }
+
+    public func logoutPrehrajTo() async {
+        await prehrajClient.updateCredentials(email: "", password: "")
+        self.prehrajAccount = PrehrajToAccount()
+        persistState()
+    }
+
+    @discardableResult
+    public func refreshPrehrajPremiumStatus() async throws -> (isPremium: Bool, daysLeft: Int) {
+        guard prehrajAccount.isConfigured else { return (false, 0) }
+        return try await loginPrehrajTo(email: prehrajAccount.email, password: prehrajAccount.password)
+    }
+
+    public func openStreamPicker(for title: CatalogMediaTitle, episode: CatalogEpisode? = nil) {
+        let query: String
+        let display: String
+        if let episode {
+            query = "\(title.name) \(episode.codeLabel)"
+            display = "\(title.name) • \(episode.codeLabel) – \(episode.name)"
+        } else if let year = title.year, !year.isEmpty {
+            query = "\(title.name) \(year)"
+            display = "\(title.name) (\(year))"
         } else {
-            watchlistIDs.insert(item.id)
+            query = title.name
+            display = title.name
+        }
+        activeStreamPicker = StreamPickerContext(
+            displayTitle: display,
+            searchQuery: query,
+            posterURL: title.poster,
+            backdropURL: title.background ?? title.poster
+        )
+    }
+
+    public func recordPrehrajSearchQuery(_ query: String) {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        prehrajSearchHistory.removeAll { $0.caseInsensitiveCompare(clean) == .orderedSame }
+        prehrajSearchHistory.insert(clean, at: 0)
+        if prehrajSearchHistory.count > 12 {
+            prehrajSearchHistory = Array(prehrajSearchHistory.prefix(12))
         }
         persistState()
     }
 
-    public func isInWatchlist(_ item: MediaItem) -> Bool {
-        watchlistIDs.contains(item.id)
-    }
-
-    public func updatePlaybackProgress(for item: MediaItem, positionSeconds: Double, durationSeconds: Double) {
-        guard item.kind == .movie || item.kind == .series || item.kind == .episode else { return }
-        continueWatching.removeAll { $0.mediaItem.id == item.id }
-        if positionSeconds > 25 && positionSeconds < durationSeconds * 0.96 {
-            let entry = WatchProgress(
-                mediaItem: item,
-                positionSeconds: positionSeconds,
-                durationSeconds: durationSeconds,
-                updatedAt: Date()
-            )
-            continueWatching.insert(entry, at: 0)
+    public func toggleCatalogFavorite(_ title: CatalogMediaTitle) {
+        if let idx = savedCatalogFavorites.firstIndex(where: { $0.id == title.id }) {
+            savedCatalogFavorites.remove(at: idx)
+        } else {
+            savedCatalogFavorites.insert(title, at: 0)
         }
         persistState()
     }
 
-    // MARK: - Playback Launching (Live, VOD, Series, Catch-up)
+    public func isCatalogFavorite(_ title: CatalogMediaTitle) -> Bool {
+        savedCatalogFavorites.contains { $0.id == title.id }
+    }
+
+    public func playPrehrajStream(_ stream: PrehrajToStreamItem, customDisplayTitle: String? = nil, customPoster: String? = nil) async throws {
+        let resolved = try await prehrajClient.resolveStream(for: stream)
+
+        // Save to Kodi-style Prehraj.to watched history
+        prehrajWatchedHistory.removeAll { $0.hash == stream.hash }
+        prehrajWatchedHistory.insert(stream, at: 0)
+        if prehrajWatchedHistory.count > 40 {
+            prehrajWatchedHistory = Array(prehrajWatchedHistory.prefix(40))
+        }
+        persistState()
+
+        var mediaItem = stream.asPlayableMediaItem()
+        if let customDisplayTitle, !customDisplayTitle.isEmpty {
+            mediaItem.title = customDisplayTitle
+        }
+        if let customPoster {
+            mediaItem.posterURL = customPoster
+        }
+
+        let startPos = continueWatching.first(where: { $0.mediaItem.id == mediaItem.id })?.positionSeconds ?? 0
+        let subs = resolved.subtitles.map { SubtitleTrackItem(url: $0.url, lang: $0.lang) }
+        let badge = resolved.isOriginalPremiumFile ? "Prehraj.to PREMIUM Originál" : "Prehraj.to Stream"
+
+        activeStreamPicker = nil
+        activePlaybackRequest = PlaybackRequest(
+            item: mediaItem,
+            streamURL: resolved.streamURL,
+            fallbackHLSURL: resolved.streamURL,
+            startPositionSeconds: startPos,
+            catchupProgram: nil,
+            externalSubtitles: subs,
+            sourceBadge: badge
+        )
+    }
+
+    // MARK: - Live TV & Resume Playback
 
     public func play(_ item: MediaItem, resumePosition: Double? = nil, catchupProgram: EPGProgram? = nil) {
-        guard let account = providers.first(where: { $0.id == item.providerID }) ?? providers.first else { return }
-        let startPos: Double = resumePosition ?? (continueWatching.first(where: { $0.mediaItem.id == item.id })?.positionSeconds ?? 0)
-
-        if item.kind == .series {
-            Task {
-                if let (epID, epExt) = try? await xtreamClient.fetchFirstSeriesEpisodeID(account: account, seriesID: item.streamID) {
-                    var epItem = item
-                    let episodeMedia = MediaItem(
-                        providerID: item.providerID,
-                        providerName: item.providerName,
-                        streamID: epID,
-                        kind: .episode,
-                        title: "\(item.title) • S01E01",
-                        year: item.year,
-                        genres: item.genres,
-                        categoryID: item.categoryID,
-                        synopsis: item.synopsis,
-                        posterURL: item.posterURL,
-                        backdropURL: item.backdropURL,
-                        containerExtension: epExt
-                    )
-                    _ = epItem
-                    launchResolvedPlayback(item: episodeMedia, account: account, startPos: startPos, catchupProgram: nil)
+        if item.kind == .prehrajTo, let ref = item.prehrajToRef {
+            // Re-resolve signed CDN URL from ref "pt:vid:slug:hash"
+            let parts = ref.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            if parts.count >= 4 {
+                let dummyStream = PrehrajToStreamItem(
+                    videoID: parts[1],
+                    slug: parts[2],
+                    hash: parts[3],
+                    title: item.title,
+                    sizeBytes: 0,
+                    formattedSize: "",
+                    durationSeconds: (item.durationMinutes ?? 120) * 60,
+                    isHDFlag: true
+                )
+                Task {
+                    if let resolved = try? await prehrajClient.resolveStream(for: dummyStream) {
+                        let startPos = resumePosition ?? (continueWatching.first(where: { $0.mediaItem.id == item.id })?.positionSeconds ?? 0)
+                        let subs = resolved.subtitles.map { SubtitleTrackItem(url: $0.url, lang: $0.lang) }
+                        activePlaybackRequest = PlaybackRequest(
+                            item: item,
+                            streamURL: resolved.streamURL,
+                            fallbackHLSURL: resolved.streamURL,
+                            startPositionSeconds: startPos,
+                            catchupProgram: nil,
+                            externalSubtitles: subs,
+                            sourceBadge: resolved.isOriginalPremiumFile ? "Prehraj.to PREMIUM" : "Prehraj.to"
+                        )
+                    }
                 }
             }
             return
         }
 
-        launchResolvedPlayback(item: item, account: account, startPos: startPos, catchupProgram: catchupProgram)
-    }
+        guard let account = providers.first(where: { $0.id == item.providerID }) ?? providers.first else { return }
+        let startPos: Double = resumePosition ?? 0
 
-    private func launchResolvedPlayback(
-        item: MediaItem,
-        account: XtreamProviderAccount,
-        startPos: Double,
-        catchupProgram: EPGProgram?
-    ) {
         if let program = catchupProgram,
            let catchupURL = XtreamClient.buildCatchupURL(program: program, account: account, useHLS: !preferKSPlayerEngine) {
             let hlsFallback = XtreamClient.buildCatchupURL(program: program, account: account, useHLS: true)
@@ -261,7 +312,9 @@ public final class AppState {
                 streamURL: catchupURL,
                 fallbackHLSURL: hlsFallback,
                 startPositionSeconds: 0,
-                catchupProgram: program
+                catchupProgram: program,
+                externalSubtitles: [],
+                sourceBadge: "TV Archív • \(account.displayName)"
             )
             return
         }
@@ -275,11 +328,28 @@ public final class AppState {
             streamURL: primaryURL,
             fallbackHLSURL: fallbackURL,
             startPositionSeconds: startPos,
-            catchupProgram: nil
+            catchupProgram: nil,
+            externalSubtitles: [],
+            sourceBadge: account.displayName
         )
     }
 
-    // MARK: - Smart Login & Real Xtream Multi-Provider Sync
+    public func updatePlaybackProgress(for item: MediaItem, positionSeconds: Double, durationSeconds: Double) {
+        guard item.kind == .prehrajTo else { return }
+        continueWatching.removeAll { $0.mediaItem.id == item.id }
+        if positionSeconds > 25 && positionSeconds < durationSeconds * 0.96 {
+            let entry = WatchProgress(
+                mediaItem: item,
+                positionSeconds: positionSeconds,
+                durationSeconds: durationSeconds,
+                updatedAt: Date()
+            )
+            continueWatching.insert(entry, at: 0)
+        }
+        persistState()
+    }
+
+    // MARK: - Xtream Live TV Login & Sync (Exclusively Live Channels!)
 
     public func loginAndSyncNewProvider(
         displayName: String,
@@ -305,9 +375,9 @@ public final class AppState {
 
         isSyncing = true
         lastSyncError = nil
-        syncStatusMessage = "Overujem prihlásenie k Xtream serveru…"
+        syncStatusMessage = "Overujem Xtream účet a sťahujem iba Live TV stanice…"
 
-        let hostTitle = URL(string: resolvedServer)?.host ?? "Xtream IPTV"
+        let hostTitle = URL(string: resolvedServer)?.host ?? "Xtream Live TV"
         var account = XtreamProviderAccount(
             displayName: displayName.trimmingCharacters(in: .whitespaces).isEmpty ? hostTitle : displayName,
             serverURL: resolvedServer,
@@ -330,7 +400,6 @@ public final class AppState {
             persistState()
 
             await syncAllEnabledProviders()
-            pairingServer.stop()
             showSettingsOverlay = false
         } catch {
             isSyncing = false
@@ -343,79 +412,40 @@ public final class AppState {
     public func removeProvider(_ provider: XtreamProviderAccount) {
         providers.removeAll { $0.id == provider.id }
         liveCategories.removeAll { $0.providerID == provider.id }
-        movieCategories.removeAll { $0.providerID == provider.id }
-        seriesCategories.removeAll { $0.providerID == provider.id }
         liveChannels.removeAll { $0.providerID == provider.id }
-        movies.removeAll { $0.providerID == provider.id }
-        series.removeAll { $0.providerID == provider.id }
         persistState()
-        if providers.isEmpty {
-            pairingServer.start()
-        }
     }
 
     public func syncAllEnabledProviders() async {
         let activeAccounts = providers.filter(\.isEnabled)
         guard !activeAccounts.isEmpty else {
+            liveCategories = []
             liveChannels = []
-            movies = []
-            series = []
             return
         }
 
         isSyncing = true
         lastSyncError = nil
-        syncStatusMessage = "Načítavam živé TV kanály, filmy a seriály…"
+        syncStatusMessage = "Načítavam živé TV kanály (bez VOD balastu)…"
 
         var allLiveCats: [MediaCategory] = []
-        var allMovieCats: [MediaCategory] = []
-        var allSeriesCats: [MediaCategory] = []
         var allLive: [MediaItem] = []
-        var allMovies: [MediaItem] = []
-        var allSeries: [MediaItem] = []
 
         for account in activeAccounts {
             do {
-                async let liveFetch = xtreamClient.fetchLiveCatalog(account: account)
-                async let vodFetch = xtreamClient.fetchVODCatalog(account: account)
-                async let seriesFetch = xtreamClient.fetchSeriesCatalog(account: account)
-
-                let (lCats, lItems) = try await liveFetch
-                let (mCats, mItems) = try await vodFetch
-                let (sCats, sItems) = try await seriesFetch
-
+                let (lCats, lItems) = try await xtreamClient.fetchLiveCatalog(account: account)
                 allLiveCats.append(contentsOf: lCats)
-                allMovieCats.append(contentsOf: mCats)
-                allSeriesCats.append(contentsOf: sCats)
                 allLive.append(contentsOf: lItems)
-                allMovies.append(contentsOf: mItems)
-                allSeries.append(contentsOf: sItems)
             } catch {
                 lastSyncError = "\(account.displayName): \(error.localizedDescription)"
             }
         }
 
         self.liveCategories = allLiveCats
-        self.movieCategories = allMovieCats
-        self.seriesCategories = allSeriesCats
         self.liveChannels = allLive
-        self.movies = allMovies
-        self.series = allSeries
-        self.ambientBackdropURL = allMovies.first?.backdropURL ?? allSeries.first?.backdropURL ?? allLive.first?.backdropURL
         self.isSyncing = false
         self.syncStatusMessage = ""
         persistState()
-    }
-
-    public func enrichWithTMDBIfConfigured(_ item: MediaItem) async -> MediaItem {
-        guard !tmdbAPIKey.isEmpty else { return item }
-        let enriched = await tmdbClient.enrich(item: item, apiKey: tmdbAPIKey)
-        if let idx = movies.firstIndex(where: { $0.id == item.id }) {
-            movies[idx] = enriched
-        } else if let idx = series.firstIndex(where: { $0.id == item.id }) {
-            series[idx] = enriched
-        }
-        return enriched
     }
 
     public func loadEPGIfNeeded(for channel: MediaItem) async {
@@ -427,14 +457,24 @@ public final class AppState {
         }
     }
 
-    // MARK: - Pairing Server Setup
+    // MARK: - QR Pairing Handler (Handles BOTH Xtream Live TV AND Prehraj.to Premium!)
 
     private func setupPairingCallback() {
         pairingServer.onCredentialsReceived = { [weak self] payload in
             guard let self else { return .failure(XtreamError.invalidCredentials) }
-            if !payload.tmdbKey.isEmpty {
-                self.tmdbAPIKey = payload.tmdbKey
+
+            if payload.mode == "prehrajto" {
+                do {
+                    let status = try await self.loginPrehrajTo(email: payload.prehrajEmail, password: payload.prehrajPassword)
+                    let msg = status.isPremium
+                        ? "Prehraj.to PREMIUM prihlásené! (Zostáva \(status.daysLeft) dní)"
+                        : "Prehraj.to účet prihlásený (režim bez aktívneho Premium)."
+                    return .success(msg)
+                } catch {
+                    return .failure(error)
+                }
             }
+
             do {
                 try await self.loginAndSyncNewProvider(
                     displayName: payload.displayName,
@@ -444,66 +484,33 @@ public final class AppState {
                     m3uLink: payload.m3uURL,
                     preferMPEGTS: true
                 )
-                let countSummary = "\(self.liveChannels.count) TV staníc • \(self.movies.count) filmov • \(self.series.count) seriálov"
-                return .success("Prihlásené! Načítaných \(countSummary).")
+                return .success("Prihlásené! Načítaných \(self.liveChannels.count) živých TV staníc.")
             } catch {
                 return .failure(error)
             }
         }
     }
 
-    // MARK: - Helpers & Persistence
-
-    private func filterAndSort(items: [MediaItem], categories: [MediaCategory], selectedCategoryName: String) -> [MediaItem] {
-        let restrictedRawIDs = Set(categories.filter { isCategoryRestricted($0) && !unlockedCategoriesInSession.contains($0.rawCategoryID) }.map(\.rawCategoryID))
-
-        let filtered = items.filter { item in
-            guard enabledProviderIDs.contains(item.providerID) else { return false }
-            if restrictedRawIDs.contains(item.categoryID) { return false }
-            if selectedCategoryName != "All" {
-                let matches = item.genres.contains { $0.caseInsensitiveCompare(selectedCategoryName) == .orderedSame }
-                if !matches { return false }
-            }
-            if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                let q = searchQuery.lowercased()
-                if !item.title.lowercased().contains(q) { return false }
-            }
-            return true
-        }
-
-        let sorted: [MediaItem]
-        switch sortOption {
-        case .alphabetical:
-            sorted = filtered.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        case .recentlyAdded:
-            sorted = filtered.sorted { $0.addedTimestamp > $1.addedTimestamp }
-        case .topRated:
-            sorted = filtered.sorted { ($0.rating ?? 0) > ($1.rating ?? 0) }
-        case .releaseYear:
-            sorted = filtered.sorted { ($0.year ?? "0") > ($1.year ?? "0") }
-        }
-        return Array(sorted.prefix(300))
-    }
-
-    private func deduplicatePreservingOrder(_ list: [String]) -> [String] {
-        var seen = Set<String>()
-        return list.filter { seen.insert($0).inserted }
-    }
+    // MARK: - Persistence
 
     private struct PersistedSnapshot: Codable {
         var providers: [XtreamProviderAccount]
-        var watchlistIDs: Set<String>
+        var prehrajAccount: PrehrajToAccount
+        var prehrajWatchedHistory: [PrehrajToStreamItem]
+        var prehrajSearchHistory: [String]
+        var savedCatalogFavorites: [CatalogMediaTitle]
         var continueWatching: [WatchProgress]
-        var tmdbAPIKey: String
         var preferKSPlayerEngine: Bool
     }
 
     public func persistState() {
         let snapshot = PersistedSnapshot(
             providers: providers,
-            watchlistIDs: watchlistIDs,
+            prehrajAccount: prehrajAccount,
+            prehrajWatchedHistory: prehrajWatchedHistory,
+            prehrajSearchHistory: prehrajSearchHistory,
+            savedCatalogFavorites: savedCatalogFavorites,
             continueWatching: continueWatching,
-            tmdbAPIKey: tmdbAPIKey,
             preferKSPlayerEngine: preferKSPlayerEngine
         )
         if let data = try? JSONEncoder().encode(snapshot) {
@@ -515,9 +522,11 @@ public final class AppState {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let snapshot = try? JSONDecoder().decode(PersistedSnapshot.self, from: data) else { return }
         self.providers = snapshot.providers
-        self.watchlistIDs = snapshot.watchlistIDs
+        self.prehrajAccount = snapshot.prehrajAccount
+        self.prehrajWatchedHistory = snapshot.prehrajWatchedHistory
+        self.prehrajSearchHistory = snapshot.prehrajSearchHistory
+        self.savedCatalogFavorites = snapshot.savedCatalogFavorites
         self.continueWatching = snapshot.continueWatching
-        self.tmdbAPIKey = snapshot.tmdbAPIKey
         self.preferKSPlayerEngine = snapshot.preferKSPlayerEngine
     }
 }

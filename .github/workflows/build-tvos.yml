@@ -65,8 +65,8 @@ jobs:
       - name: Publish GitHub Release with IPA
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: "myiptv. Apple TV v1.1.${{ github.run_number }} — Liquid Glass (IPA)"
+          tag_name: v1.2.${{ github.run_number }}
+          name: "myiptv. Apple TV v1.2.${{ github.run_number }} — Live TV + Prehraj.to Kodi Edition (IPA)"
           body: |
             Hotový **Apple TV (tvOS 17+ ARM64)** build aplikácie **myiptv.** (`MyIPTV-tvOS.ipa`).
             

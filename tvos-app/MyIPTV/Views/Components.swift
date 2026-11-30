@@ -425,11 +425,7 @@ public struct MoviePosterCardView: View {
 
     public var body: some View {
         Button {
-            if item.kind == .live {
-                appState.play(item)
-            } else {
-                appState.activeDetailItem = item
-            }
+            appState.play(item)
         } label: {
             VStack(alignment: .leading, spacing: 11) {
                 ZStack(alignment: .bottom) {

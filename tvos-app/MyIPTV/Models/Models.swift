@@ -1,36 +1,25 @@
 import Foundation
 
-// MARK: - Navigation & Browse Options
+// MARK: - Navigation Tabs (Live TV + Sports + Kodi-style Prehraj.to + Library)
 
 public enum MainTab: String, CaseIterable, Identifiable, Codable {
     case home = "Home"
     case liveTV = "Live TV"
-    case movies = "Movies"
-    case series = "Series"
     case sports = "Sports"
+    case prehrajTo = "Prehraj.to"
     case library = "Library"
 
     public var id: String { rawValue }
 
     public var localizedTitle: String {
         switch self {
-        case .home: return "Home"
+        case .home: return "Domov"
         case .liveTV: return "Live TV"
-        case .movies: return "Movies"
-        case .series: return "Series"
-        case .sports: return "Sports"
-        case .library: return "Library"
+        case .sports: return "Šport"
+        case .prehrajTo: return "Prehraj.to"
+        case .library: return "Knižnica"
         }
     }
-}
-
-public enum SortOption: String, CaseIterable, Identifiable, Codable {
-    case alphabetical = "A-Z"
-    case recentlyAdded = "Recently Added"
-    case topRated = "Rating"
-    case releaseYear = "Year"
-
-    public var id: String { rawValue }
 }
 
 // MARK: - Multi-Provider & User Profile
@@ -48,7 +37,7 @@ public struct UserProfile: Identifiable, Codable, Hashable {
         id: UUID = UUID(),
         name: String,
         avatarInitial: String,
-        accentHex: String = "#7C5CFF",
+        accentHex: String = "#855CFF",
         isKidsProfile: Bool = false,
         parentalPin: String? = "1234",
         lockedCategoryIDs: Set<String> = []
@@ -100,17 +89,250 @@ public struct XtreamProviderAccount: Identifiable, Codable, Hashable {
     }
 }
 
-// MARK: - Media Domain Models
+// MARK: - Prehraj.to Account & Stream Models (Kodi Addon Style)
 
-public enum MediaKind: String, Codable, Hashable {
-    case live
-    case movie
-    case series
-    case episode
-    case catchup
+public struct PrehrajToAccount: Codable, Hashable, Sendable {
+    public var email: String
+    public var password: String
+    public var isPremium: Bool
+    public var premiumDaysLeft: Int
+    public var lastVerifiedAt: Date?
+
+    public init(
+        email: String = "",
+        password: String = "",
+        isPremium: Bool = false,
+        premiumDaysLeft: Int = 0,
+        lastVerifiedAt: Date? = nil
+    ) {
+        self.email = email
+        self.password = password
+        self.isPremium = isPremium
+        self.premiumDaysLeft = premiumDaysLeft
+        self.lastVerifiedAt = lastVerifiedAt
+    }
+
+    public var isConfigured: Bool {
+        !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
 }
 
-public struct MediaCategory: Identifiable, Codable, Hashable {
+public enum StreamResolutionTier: String, Codable, Hashable, Sendable {
+    case uhd4K = "4K"
+    case fhd1080 = "1080"
+    case hd720 = "720"
+    case sd = "SD"
+
+    public var topBadgeLabel: String {
+        switch self {
+        case .uhd4K: return "UHD"
+        case .fhd1080: return "FHD"
+        case .hd720: return "HD"
+        case .sd: return "SD"
+        }
+    }
+}
+
+public struct PrehrajToStreamItem: Identifiable, Codable, Hashable, Sendable {
+    public let id: String            // e.g. "pt:30598192:slug:hash" or "pt::slug:hash"
+    public let videoID: String       // numeric ID when from JSON API or HTML data-video-id
+    public let slug: String
+    public let hash: String
+    public let title: String
+    public let sizeBytes: Int64
+    public let formattedSize: String
+    public let durationSeconds: Int
+    public let isHDFlag: Bool
+    public let thumbnailURL: String
+
+    public init(
+        videoID: String,
+        slug: String,
+        hash: String,
+        title: String,
+        sizeBytes: Int64,
+        formattedSize: String,
+        durationSeconds: Int,
+        isHDFlag: Bool
+    ) {
+        self.id = "pt:\(videoID):\(slug):\(hash)"
+        self.videoID = videoID
+        self.slug = slug
+        self.hash = hash
+        self.title = title
+        self.sizeBytes = sizeBytes
+        self.formattedSize = formattedSize
+        self.durationSeconds = durationSeconds
+        self.isHDFlag = isHDFlag
+
+        // Deterministic Prehraj.to CDN thumbnail URL: /h0/h1/h2/h3/h4/h5/hash/1.jpg
+        let chars = Array(hash)
+        if chars.count >= 6 {
+            self.thumbnailURL = "https://thumb.prehrajto.cz/\(chars[0])/\(chars[1])/\(chars[2])/\(chars[3])/\(chars[4])/\(chars[5])/\(hash)/1.jpg"
+        } else {
+            self.thumbnailURL = ""
+        }
+    }
+
+    // Parsed Kodi-style Stream Metadata Badges (Resolution, Audio Language, Codecs, Bitrate)
+    public var resolutionTier: StreamResolutionTier {
+        let u = title.uppercased()
+        if u.contains("2160P") || u.contains("4K") || u.contains("UHD") {
+            return .uhd4K
+        }
+        if u.contains("1080P") || u.contains("FULLHD") || u.contains("FHD") {
+            return .fhd1080
+        }
+        if u.contains("720P") || isHDFlag {
+            return .hd720
+        }
+        return .sd
+    }
+
+    public var detectedLanguageBadge: String {
+        let u = " " + title.uppercased().replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ") + " "
+        let hasSK = u.contains(" SK ") || u.contains(" SKDAB") || u.contains(" SLOVAK") || u.contains("SK DAB")
+        let hasCZ = u.contains(" CZ ") || u.contains(" CZDAB") || u.contains(" CZECH") || u.contains("CZ DAB") || u.contains(" CESK") || u.contains(" ČESK")
+        let hasTIT = u.contains(" TIT ") || u.contains(" SUB ") || u.contains(" CZTIT") || u.contains(" SKTIT")
+
+        if hasSK && hasCZ { return "SK / CZ" }
+        if hasSK { return "SK" }
+        if hasCZ { return "CZ" }
+        if hasTIT { return "TIT" }
+        return "ORIG"
+    }
+
+    public var isCzechOrSlovak: Bool {
+        let badge = detectedLanguageBadge
+        return badge == "SK" || badge == "CZ" || badge == "SK / CZ" || badge == "TIT"
+    }
+
+    public var detectedCodecBadges: [String] {
+        let u = title.uppercased()
+        var tags: [String] = []
+        if u.contains("HEVC") || u.contains("X265") || u.contains("H265") || u.contains("H.265") {
+            tags.append("HEVC")
+        } else if u.contains("X264") || u.contains("H264") || u.contains("H.264") {
+            tags.append("H.264")
+        }
+        if u.contains("DV") || u.contains("DOLBY.VISION") || u.contains("DOLBY VISION") {
+            tags.append("Dolby Vision")
+        } else if u.contains("HDR") {
+            tags.append("HDR")
+        }
+        if u.contains("ATMOS") {
+            tags.append("Atmos")
+        } else if u.contains("EAC3") || u.contains("DDP") || u.contains("DD+") {
+            tags.append("EAC3 5.1")
+        } else if u.contains("AC3") || u.contains("5.1") {
+            tags.append("AC3 5.1")
+        } else if u.contains("DTS") {
+            tags.append("DTS")
+        } else if u.contains("AAC") {
+            tags.append("AAC")
+        }
+        return tags
+    }
+
+    public var formattedDuration: String {
+        guard durationSeconds > 0 else { return "" }
+        let h = durationSeconds / 3600
+        let m = (durationSeconds % 3600) / 60
+        let s = durationSeconds % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
+    }
+
+    public var formattedBitrate: String? {
+        guard sizeBytes > 0 && durationSeconds > 60 else { return nil }
+        let mbps = (Double(sizeBytes) * 8.0) / (Double(durationSeconds) * 1_000_000.0)
+        guard mbps >= 0.2 && mbps < 150 else { return nil }
+        return String(format: "%.1f Mb/s", mbps)
+    }
+
+    public func asPlayableMediaItem() -> MediaItem {
+        MediaItem(
+            providerID: UUID(uuidString: "99999999-9999-9999-9999-999999999999")!,
+            providerName: "Prehraj.to",
+            streamID: Int(videoID) ?? abs(hash.hashValue),
+            kind: .prehrajTo,
+            title: title,
+            durationMinutes: durationSeconds > 0 ? max(1, durationSeconds / 60) : nil,
+            genres: [detectedLanguageBadge, resolutionTier.rawValue],
+            categoryID: "prehrajto",
+            synopsis: [formattedSize, formattedBitrate, formattedDuration].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " • "),
+            posterURL: thumbnailURL,
+            backdropURL: thumbnailURL,
+            containerExtension: "mkv",
+            prehrajToRef: id
+        )
+    }
+}
+
+// MARK: - Kodi Catalog Title & Episode Models (Cinemeta / TMDB)
+
+public struct CatalogMediaTitle: Identifiable, Codable, Hashable, Sendable {
+    public let id: String        // IMDb ID e.g. "tt0167260"
+    public let type: String      // "movie" or "series"
+    public var name: String
+    public var originalName: String?
+    public var year: String?
+    public var poster: String?
+    public var background: String?
+    public var imdbRating: String?
+    public var genres: [String]
+    public var descriptionText: String?
+
+    public init(
+        id: String,
+        type: String,
+        name: String,
+        originalName: String? = nil,
+        year: String? = nil,
+        poster: String? = nil,
+        background: String? = nil,
+        imdbRating: String? = nil,
+        genres: [String] = [],
+        descriptionText: String? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.name = name
+        self.originalName = originalName
+        self.year = year
+        self.poster = poster
+        self.background = background
+        self.imdbRating = imdbRating
+        self.genres = genres
+        self.descriptionText = descriptionText
+    }
+}
+
+public struct CatalogEpisode: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let season: Int
+    public let episode: Int
+    public let name: String
+    public let overview: String?
+    public let thumbnail: String?
+    public let released: String?
+
+    public var codeLabel: String {
+        String(format: "S%02dE%02d", season, episode)
+    }
+}
+
+// MARK: - Live TV & Media Playback Domain Models
+
+public enum MediaKind: String, Codable, Hashable, Sendable {
+    case live
+    case catchup
+    case prehrajTo
+}
+
+public struct MediaCategory: Identifiable, Codable, Hashable, Sendable {
     public let id: String
     public let providerID: UUID
     public let rawCategoryID: String
@@ -134,7 +356,7 @@ public struct MediaCategory: Identifiable, Codable, Hashable {
     }
 }
 
-public struct MediaItem: Identifiable, Codable, Hashable {
+public struct MediaItem: Identifiable, Codable, Hashable, Sendable {
     public let id: String
     public let providerID: UUID
     public let providerName: String
@@ -150,14 +372,10 @@ public struct MediaItem: Identifiable, Codable, Hashable {
     public var backdropURL: String?
     public var rating: Double?
     public var containerExtension: String
-    public var tmdbID: Int?
-    public var cast: [String]
-    public var director: String?
-    public var trailerYouTubeKey: String?
-    public var addedTimestamp: TimeInterval
     public var tvArchiveEnabled: Bool
     public var tvArchiveDurationDays: Int
     public var epgChannelID: String?
+    public var prehrajToRef: String?
 
     public init(
         providerID: UUID,
@@ -173,17 +391,13 @@ public struct MediaItem: Identifiable, Codable, Hashable {
         posterURL: String? = nil,
         backdropURL: String? = nil,
         rating: Double? = nil,
-        containerExtension: String = "mp4",
-        tmdbID: Int? = nil,
-        cast: [String] = [],
-        director: String? = nil,
-        trailerYouTubeKey: String? = nil,
-        addedTimestamp: TimeInterval = Date().timeIntervalSince1970,
+        containerExtension: String = "ts",
         tvArchiveEnabled: Bool = false,
         tvArchiveDurationDays: Int = 0,
-        epgChannelID: String? = nil
+        epgChannelID: String? = nil,
+        prehrajToRef: String? = nil
     ) {
-        self.id = "\(providerID.uuidString)_\(kind.rawValue)_\(streamID)"
+        self.id = prehrajToRef ?? "\(providerID.uuidString)_\(kind.rawValue)_\(streamID)"
         self.providerID = providerID
         self.providerName = providerName
         self.streamID = streamID
@@ -198,71 +412,16 @@ public struct MediaItem: Identifiable, Codable, Hashable {
         self.backdropURL = backdropURL
         self.rating = rating
         self.containerExtension = containerExtension
-        self.tmdbID = tmdbID
-        self.cast = cast
-        self.director = director
-        self.trailerYouTubeKey = trailerYouTubeKey
-        self.addedTimestamp = addedTimestamp
         self.tvArchiveEnabled = tvArchiveEnabled
         self.tvArchiveDurationDays = tvArchiveDurationDays
         self.epgChannelID = epgChannelID
-    }
-
-    public var formattedDuration: String? {
-        guard let mins = durationMinutes, mins > 0 else { return nil }
-        let h = mins / 60
-        let m = mins % 60
-        return h > 0 ? "\(h) h \(String(format: "%02d", m)) min" : "\(m) min"
-    }
-
-    public var indexLetter: String {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "#" }
-        let upper = String(first).folding(options: .diacriticInsensitive, locale: .current).uppercased()
-        if let char = upper.first, char.isLetter && char.isASCII {
-            return String(char)
-        }
-        return "#"
-    }
-}
-
-public struct SeriesEpisode: Identifiable, Codable, Hashable {
-    public let id: String
-    public let episodeNum: Int
-    public let seasonNum: Int
-    public let title: String
-    public let synopsis: String
-    public let durationMinutes: Int
-    public let containerExtension: String
-    public let stillURL: String?
-    public let streamID: Int
-
-    public init(
-        id: String,
-        episodeNum: Int,
-        seasonNum: Int,
-        title: String,
-        synopsis: String,
-        durationMinutes: Int,
-        containerExtension: String = "mkv",
-        stillURL: String? = nil,
-        streamID: Int
-    ) {
-        self.id = id
-        self.episodeNum = episodeNum
-        self.seasonNum = seasonNum
-        self.title = title
-        self.synopsis = synopsis
-        self.durationMinutes = durationMinutes
-        self.containerExtension = containerExtension
-        self.stillURL = stillURL
-        self.streamID = streamID
+        self.prehrajToRef = prehrajToRef
     }
 }
 
 // MARK: - EPG & Catch-up (TV Archive)
 
-public struct EPGProgram: Identifiable, Codable, Hashable {
+public struct EPGProgram: Identifiable, Codable, Hashable, Sendable {
     public let id: String
     public let channelStreamID: Int
     public let title: String
@@ -310,9 +469,9 @@ public struct EPGProgram: Identifiable, Codable, Hashable {
     }
 }
 
-// MARK: - Playback Progress ("Continue watching")
+// MARK: - Playback Progress ("Pokračovať v sledovaní")
 
-public struct WatchProgress: Identifiable, Codable, Hashable {
+public struct WatchProgress: Identifiable, Codable, Hashable, Sendable {
     public var id: String { mediaItem.id }
     public var mediaItem: MediaItem
     public var positionSeconds: Double
@@ -336,8 +495,8 @@ public struct WatchProgress: Identifiable, Codable, Hashable {
         let h = mins / 60
         let m = mins % 60
         if h > 0 {
-            return "\(h) h \(String(format: "%02d", m)) min left"
+            return "\(h) h \(String(format: "%02d", m)) min zostáva"
         }
-        return "\(max(1, m)) min left"
+        return "\(max(1, m)) min zostáva"
     }
 }

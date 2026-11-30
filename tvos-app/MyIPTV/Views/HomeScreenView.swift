@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Home Screen (Liquid Glass Hero + Live TV Quick Shelf + Continue Watching + VOD)
+// MARK: - Home Screen (Live TV Quick Access + Prehraj.to Hero & Continue Watching)
 
 public struct HomeScreenView: View {
     @Environment(AppState.self) private var appState
@@ -8,151 +8,119 @@ public struct HomeScreenView: View {
 
     public init() {}
 
-    private var featuredItems: [MediaItem] {
-        let pool = !appState.movies.isEmpty ? appState.movies : (!appState.series.isEmpty ? appState.series : appState.liveChannels)
-        return Array(pool.prefix(5))
+    private var featuredCatalog: [CatalogMediaTitle] {
+        Array(appState.trendingMoviesCatalog.prefix(6))
     }
 
     public var body: some View {
-        if appState.isSyncing && appState.liveChannels.isEmpty && appState.movies.isEmpty {
-            VStack(spacing: 20) {
-                Spacer()
-                ProgressView()
-                    .scaleEffect(1.5)
-                    .tint(BrandTheme.accentViolet)
-                Text(appState.syncStatusMessage.isEmpty ? "Synchronizujem tvoj Xtream účet…" : appState.syncStatusMessage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-            }
-        } else if featuredItems.isEmpty {
-            VStack(spacing: 20) {
-                Spacer()
-                Image(systemName: "tv.and.mediabox")
-                    .font(.system(size: 56))
-                    .foregroundStyle(BrandTheme.accentViolet)
-                Text("Žiadne položky v playliste")
-                    .font(.title2.bold())
-                    .foregroundStyle(.white)
-                Button {
-                    Task { await appState.syncAllEnabledProviders() }
-                } label: {
-                    Label("Obnoviť playlist", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true))
-                Spacer()
-            }
-        } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 42) {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 40) {
+                if !featuredCatalog.isEmpty {
                     heroShowcaseSection
                         .focusSection()
-
-                    if !appState.continueWatching.isEmpty {
-                        continueWatchingShelf
-                            .focusSection()
-                    }
-
-                    if !appState.visibleLiveChannels.isEmpty {
-                        liveChannelsQuickShelf
-                            .focusSection()
-                    }
-
-                    if !appState.visibleMovies.isEmpty {
-                        moviesShelf
-                            .focusSection()
-                    }
                 }
-                .padding(.bottom, 90)
+
+                if !appState.continueWatching.isEmpty {
+                    continueWatchingShelf
+                        .focusSection()
+                }
+
+                if !appState.visibleLiveChannels.isEmpty {
+                    liveChannelsQuickShelf
+                        .focusSection()
+                }
+
+                if !appState.trendingMoviesCatalog.isEmpty {
+                    prehrajMoviesShelf
+                        .focusSection()
+                }
+
+                if !appState.trendingSeriesCatalog.isEmpty {
+                    prehrajSeriesShelf
+                        .focusSection()
+                }
             }
-            .onAppear {
-                if let first = featuredItems.first {
-                    appState.ambientBackdropURL = first.backdropURL ?? first.posterURL
-                }
+            .padding(.bottom, 88)
+        }
+        .onAppear {
+            if let first = featuredCatalog.first {
+                appState.ambientBackdropURL = first.background ?? first.poster
             }
         }
     }
 
-    // MARK: - Full-Bleed Liquid Glass Hero Section
+    // MARK: - Prehraj.to Hero Spotlight
 
     private var heroShowcaseSection: some View {
-        let hero = featuredItems[heroIndex % featuredItems.count]
-        let inWatchlist = appState.isInWatchlist(hero)
+        let hero = featuredCatalog[heroIndex % featuredCatalog.count]
+        let isSaved = appState.isCatalogFavorite(hero)
 
         return HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(hero.providerName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(BrandTheme.accentCyan)
+                HStack(spacing: 10) {
+                    Text("PREHRAJ.TO TIPY")
+                        .font(.system(size: 14, weight: .heavy))
+                        .tracking(1.2)
+                        .foregroundStyle(Color(red: 0.98, green: 0.78, blue: 0.30))
 
-                Text(hero.title.uppercased())
-                    .font(.system(size: 62, weight: .black))
+                    if appState.prehrajAccount.isPremium {
+                        Text("👑 PREMIUM AKTÍVNE")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.green)
+                    }
+                }
+
+                Text(hero.name.uppercased())
+                    .font(.system(size: 60, weight: .black))
                     .lineLimit(2)
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.65), radius: 18, y: 6)
 
                 HStack(spacing: 16) {
                     if let year = hero.year { Text(year) }
-                    if let duration = hero.formattedDuration { Text(duration) }
-                    if let rating = hero.rating, rating > 0 {
-                        Label(String(format: "%.1f", rating), systemImage: "star.fill")
+                    if let rating = hero.imdbRating {
+                        Label("\(rating) IMDb", systemImage: "star.fill")
                             .foregroundStyle(.yellow)
                     }
-                    Text(hero.genres.prefix(2).joined(separator: " • "))
+                    Text(hero.genres.prefix(3).joined(separator: " • "))
                 }
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.white.opacity(0.78))
 
-                if !hero.synopsis.isEmpty {
-                    Text(hero.synopsis)
-                        .font(.system(size: 19))
+                if let desc = hero.descriptionText, !desc.isEmpty {
+                    Text(desc)
+                        .font(.system(size: 18))
                         .foregroundStyle(.white.opacity(0.80))
                         .lineLimit(3)
-                        .frame(maxWidth: 720, alignment: .leading)
+                        .frame(maxWidth: 740, alignment: .leading)
                 }
 
                 HStack(spacing: 16) {
                     Button {
-                        appState.play(hero)
+                        appState.openStreamPicker(for: hero)
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "play.fill")
-                            Text("Prehrať")
+                            Text("Vybrať stream (Prehraj.to)")
                         }
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                     }
-                    .buttonStyle(
-                        LiquidGlassPillButtonStyle(
-                            prominentViolet: true,
-                            horizontalPadding: 34,
-                            verticalPadding: 15
-                        )
-                    )
-
-                    if hero.kind != .live {
-                        Button {
-                            appState.activeDetailItem = hero
-                        } label: {
-                            Text("Detail")
-                                .font(.system(size: 19, weight: .semibold))
-                        }
-                        .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 28, verticalPadding: 15))
-                    }
+                    .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true, horizontalPadding: 32, verticalPadding: 15))
 
                     Button {
-                        appState.toggleWatchlist(hero)
+                        appState.toggleCatalogFavorite(hero)
                     } label: {
-                        Image(systemName: inWatchlist ? "checkmark" : "plus")
+                        Image(systemName: isSaved ? "star.fill" : "plus")
                             .font(.system(size: 19, weight: .bold))
                     }
-                    .buttonStyle(LiquidGlassPillButtonStyle(isSelected: inWatchlist, horizontalPadding: 20, verticalPadding: 15))
+                    .buttonStyle(LiquidGlassPillButtonStyle(isSelected: isSaved, horizontalPadding: 20, verticalPadding: 15))
 
-                    if featuredItems.count > 1 {
+                    if featuredCatalog.count > 1 {
                         Button {
                             withAnimation(.easeInOut(duration: 0.35)) {
-                                heroIndex = (heroIndex + 1) % featuredItems.count
-                                let next = featuredItems[heroIndex]
-                                appState.ambientBackdropURL = next.backdropURL ?? next.posterURL
+                                heroIndex = (heroIndex + 1) % featuredCatalog.count
+                                let next = featuredCatalog[heroIndex]
+                                appState.ambientBackdropURL = next.background ?? next.poster
                             }
                         } label: {
                             Image(systemName: "chevron.right")
@@ -163,26 +131,25 @@ public struct HomeScreenView: View {
                 }
                 .padding(.top, 8)
             }
-
             Spacer()
         }
         .padding(.horizontal, 56)
-        .padding(.top, 64)
+        .padding(.top, 54)
     }
 
-    // MARK: - Continue Watching Row
+    // MARK: - Continue Watching
 
     private var continueWatchingShelf: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Rozpozerané (Continue watching)")
+                Text("Pokračovať v sledovaní")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
                     appState.selectedTab = .library
                 } label: {
-                    Text("Všetko ›")
+                    Text("Knižnica ›")
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
@@ -201,7 +168,7 @@ public struct HomeScreenView: View {
         }
     }
 
-    // MARK: - Quick Live TV Channels Shelf
+    // MARK: - Live TV Quick Shelf
 
     private var liveChannelsQuickShelf: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -213,7 +180,7 @@ public struct HomeScreenView: View {
                 Button {
                     appState.selectedTab = .liveTV
                 } label: {
-                    Text("EPG Program ›")
+                    Text("EPG & Stanice ›")
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
@@ -232,19 +199,19 @@ public struct HomeScreenView: View {
         }
     }
 
-    // MARK: - New Movies Shelf
+    // MARK: - Prehraj.to Trending Movies & Series Shelves
 
-    private var moviesShelf: some View {
+    private var prehrajMoviesShelf: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Nové filmy u poskytovateľa")
+                Text("Populárne filmy • Prehraj.to")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
-                    appState.selectedTab = .movies
+                    appState.selectedTab = .prehrajTo
                 } label: {
-                    Text("Katalóg ›")
+                    Text("Otvoriť Prehraj.to ›")
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
@@ -252,24 +219,51 @@ public struct HomeScreenView: View {
             .padding(.horizontal, 56)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 26) {
-                    ForEach(appState.visibleMovies.prefix(20)) { movie in
-                        MoviePosterCardView(item: movie)
+                HStack(spacing: 24) {
+                    ForEach(appState.trendingMoviesCatalog.prefix(18)) { movie in
+                        KodiCatalogPosterCard(titleItem: movie) {
+                            appState.openStreamPicker(for: movie)
+                        }
                     }
                 }
                 .padding(.horizontal, 56)
-                .padding(.vertical, 16)
+                .padding(.vertical, 14)
+            }
+        }
+    }
+
+    private var prehrajSeriesShelf: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Populárne seriály • Prehraj.to")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 56)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 24) {
+                    ForEach(appState.trendingSeriesCatalog.prefix(18)) { show in
+                        KodiCatalogPosterCard(titleItem: show) {
+                            appState.activeSeriesEpisodesTitle = show
+                        }
+                    }
+                }
+                .padding(.horizontal, 56)
+                .padding(.vertical, 14)
             }
         }
     }
 }
 
-private struct LiveChannelQuickCard: View {
+public struct LiveChannelQuickCard: View {
     @Environment(AppState.self) private var appState
-    let channel: MediaItem
+    public let channel: MediaItem
     @State private var isFocused: Bool = false
 
-    var body: some View {
+    public init(channel: MediaItem) {
+        self.channel = channel
+    }
+
+    public var body: some View {
         Button {
             appState.play(channel)
         } label: {

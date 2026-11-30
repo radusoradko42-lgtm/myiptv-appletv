@@ -58,13 +58,24 @@ public struct XtreamLoginView: View {
                             Text("myiptv.")
                                 .font(.system(size: 32, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
-                            Text("Prihlásenie Xtream Codes účtu (podpora HTTP aj HTTPS)")
+                            Text("Prihlásenie Live TV (iba TV stanice bez VOD balastu) + Prehraj.to")
                                 .font(.system(size: 16))
                                 .foregroundStyle(.white.opacity(0.62))
                         }
                     }
 
                     Spacer()
+
+                    if !showCancelButton {
+                        Button {
+                            appState.skippedInitialXtreamLogin = true
+                            appState.selectedTab = .prehrajTo
+                        } label: {
+                            Label("Preskočiť rovno na Prehraj.to", systemImage: "play.rectangle.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle())
+                    }
 
                     if showCancelButton, let onCancel {
                         Button {

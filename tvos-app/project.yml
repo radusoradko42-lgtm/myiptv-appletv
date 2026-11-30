@@ -35,8 +35,8 @@ targets:
       path: MyIPTV/Resources/Info.plist
       properties:
         CFBundleDisplayName: myiptv.
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.2.0"
+        CFBundleVersion: "3"
         UIUserInterfaceStyle: Dark
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities:
