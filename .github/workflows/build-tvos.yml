@@ -11,13 +11,13 @@ permissions:
 jobs:
   build-ipa:
     name: Build MyIPTV-tvOS.ipa (ARM64)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Ensure XcodeGen is available
+        run: which xcodegen || brew install xcodegen
 
       - name: Generate Xcode Project
         working-directory: tvos-app
