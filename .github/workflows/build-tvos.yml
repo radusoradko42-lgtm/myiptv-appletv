@@ -1,0 +1,76 @@
+name: Build Apple TV IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build MyIPTV-tvOS.ipa (ARM64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: tvos-app
+        run: xcodegen generate
+
+      - name: Resolve Swift Package Dependencies (TVVLCKit)
+        working-directory: tvos-app
+        run: xcodebuild -resolvePackageDependencies -project MyIPTV.xcodeproj -scheme MyIPTV
+
+      - name: Build Release App for Apple TV Device (ARM64)
+        working-directory: tvos-app
+        run: |
+          xcodebuild \
+            -project MyIPTV.xcodeproj \
+            -scheme MyIPTV \
+            -sdk appletvos \
+            -destination "generic/platform=tvOS" \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            clean build
+
+      - name: Package Payload into MyIPTV-tvOS.ipa
+        working-directory: tvos-app
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-appletvos -name "MyIPTV.app" -maxdepth 2 | head -n 1)
+          echo "Found built app at: $APP_PATH"
+          mkdir -p Payload dist
+          cp -R "$APP_PATH" Payload/MyIPTV.app
+          # Ad-hoc pseudo-sign binary so Sideloadly / Feather / TrollStore / Xcode Signer accept it cleanly
+          codesign --force --deep --sign - Payload/MyIPTV.app || true
+          ditto -c -k --sequesterRsrc --keepParent Payload dist/MyIPTV-tvOS.ipa
+          ls -lh dist/MyIPTV-tvOS.ipa
+
+      - name: Upload MyIPTV-tvOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyIPTV-tvOS-IPA
+          path: tvos-app/dist/MyIPTV-tvOS.ipa
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: "myiptv. Apple TV v1.0.${{ github.run_number }} (IPA)"
+          body: |
+            Hotový **Apple TV (tvOS 17+ ARM64)** build aplikácie **myiptv.** (`MyIPTV-tvOS.ipa`).
+            
+            ### Ako nainštalovať `.ipa` do Apple TV:
+            - **Sideloadly (Windows / macOS):** Pripojte Apple TV (cez kábel v prípade Apple TV HD alebo bezdrôtovo po spárovaní), vložte `MyIPTV-tvOS.ipa`, zadajte svoje Apple ID a kliknite na **Start**.
+            - **Xcode / Apple Configurator / Feather / App Signer:** Podpíšte vlastným bezplatným alebo vývojárskym Apple certifikátom a nahrajte do Apple TV.
+          files: tvos-app/dist/MyIPTV-tvOS.ipa

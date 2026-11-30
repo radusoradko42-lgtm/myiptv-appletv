@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>myiptv. — Apple TV (tvOS) Interactive Preview</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- HLS.js (AVPlayer HLS equivalent) & mpegts.js (KSPlayer MPEG-TS equivalent) -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
+</head>
+<body>
+  <!-- Dynamic Apple TV Cinema Backdrop -->
+  <div class="ambient-stage">
+    <div id="ambientBackdrop" class="ambient-backdrop hero-mode" style="background-image: url('assets/saltmere.jpg');"></div>
+    <div class="ambient-vignette-left"></div>
+    <div class="ambient-vignette-vertical"></div>
+  </div>
+
+  <!-- Main tvOS Foreground App Shell -->
+  <div class="tv-shell">
+    <header class="topbar">
+      <div class="brand" id="brandHomeBtn" tabindex="0">
+        <div class="brand-badge">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <span class="brand-text">myiptv.</span>
+      </div>
+
+      <nav class="nav-capsule" id="mainNav" aria-label="Hlavná navigácia">
+        <button class="nav-tab active" data-tab="Home">Home</button>
+        <button class="nav-tab" data-tab="Live TV">Live TV</button>
+        <button class="nav-tab" data-tab="Movies">Movies</button>
+        <button class="nav-tab" data-tab="Series">Series</button>
+        <button class="nav-tab" data-tab="Sports">Sports</button>
+        <button class="nav-tab" data-tab="Library">Library</button>
+      </nav>
+
+      <div class="top-actions">
+        <button class="icon-circle-btn" id="openSearchBtn" title="Vyhľadávanie (Hľadať v katalógu)">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </button>
+        <button class="icon-circle-btn" id="openSettingsBtn" title="Xtream Codes účty, KSPlayer & TMDB nastavenia">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <button class="profile-avatar-btn" id="profileBtn" title="Prepnúť profil / Rodičovský filter">S</button>
+      </div>
+    </header>
+
+    <!-- Dynamic View Mount -->
+    <main id="viewRoot"></main>
+  </div>
+
+  <!-- Modal & Fullscreen Player Mount -->
+  <div id="modalRoot"></div>
+  <div id="playerRoot"></div>
+
+  <!-- Siri Remote Keyboard Hint Bar -->
+  <div class="remote-hint-bar">
+    <span><span class="kbd">↑↓←→</span> Siri Remote pohyb</span>
+    <span><span class="kbd">Enter</span> Vybrať / Prehrať</span>
+    <span><span class="kbd">Esc</span> Späť (Menu)</span>
+    <span><span class="kbd">1–6</span> Rýchle prepnutie sekcií</span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

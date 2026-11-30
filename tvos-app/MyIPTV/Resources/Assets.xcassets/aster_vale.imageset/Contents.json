@@ -1,0 +1,12 @@
+﻿{
+  "images" : [
+    {
+      "filename" : "aster_vale.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

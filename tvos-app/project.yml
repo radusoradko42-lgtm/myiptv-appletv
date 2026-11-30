@@ -1,0 +1,54 @@
+name: MyIPTV
+options:
+  bundleIdPrefix: sk.myiptv
+  deploymentTarget:
+    tvOS: "17.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+packages:
+  VLCKit:
+    url: https://github.com/rsalesas/VLCKit.git
+    from: 3.6.6
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "3"
+    INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  MyIPTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MyIPTV
+        excludes:
+          - Resources/Info.plist
+    dependencies:
+      - package: VLCKit
+        product: VLCKit
+    info:
+      path: MyIPTV/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: myiptv.
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities:
+          - arm64
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInMedia: true
+        UIBackgroundModes:
+          - audio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sk.myiptv.tvos
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
