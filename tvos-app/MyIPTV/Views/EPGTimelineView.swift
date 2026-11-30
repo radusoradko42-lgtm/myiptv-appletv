@@ -1,11 +1,10 @@
 import SwiftUI
 
-// MARK: - Interactive Live TV EPG Timeline & Catch-up (TV Archive) Guide
+// MARK: - Siri Remote Optimized Live TV + EPG & TV Archive Two-Pane Guide
 
 public struct EPGTimelineView: View {
     @Environment(AppState.self) private var appState
-    @State private var selectedChannel: MediaItem?
-    @State private var selectedProgram: EPGProgram?
+    @State private var focusedChannel: MediaItem?
 
     private let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -15,82 +14,131 @@ public struct EPGTimelineView: View {
 
     public init() {}
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            // Selected Channel & Program Preview Header
-            previewBanner
+    private var activeChannel: MediaItem? {
+        focusedChannel ?? appState.visibleLiveChannels.first
+    }
 
-            // Category Filter Pills
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            // Top Category Filter Pills (Real Provider Categories!)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(["All", "SK & CZ", "Sports", "Movies"], id: \.self) { category in
+                HStack(spacing: 12) {
+                    ForEach(appState.liveCategoryNames, id: \.self) { category in
                         CategoryFilterPill(
                             title: category,
                             isSelected: appState.selectedLiveCategory == category
                         ) {
                             appState.selectedLiveCategory = category
+                            focusedChannel = nil
                         }
                     }
                 }
-                .padding(.horizontal, 60)
+                .padding(.horizontal, 56)
+                .padding(.vertical, 8)
             }
+            .focusSection()
 
-            // EPG Channel + Horizontal Timeline Matrix
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(appState.visibleLiveChannels) { channel in
-                        channelEPGRow(channel)
-                            .task {
-                                await appState.loadEPGIfNeeded(for: channel)
-                            }
-                    }
+            if appState.visibleLiveChannels.isEmpty {
+                VStack(spacing: 16) {
+                    Spacer()
+                    Image(systemName: "tv.slash")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text("Žiadne TV stanice v tejto kategórii")
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer()
                 }
-                .padding(.horizontal, 60)
-                .padding(.bottom, 80)
+                .frame(maxWidth: .infinity)
+            } else {
+                // Left = Clean Siri Remote Channel List | Right = Selected Channel EPG & Catch-up Archive
+                HStack(alignment: .top, spacing: 30) {
+                    channelListColumn
+                        .frame(width: 540)
+                        .focusSection()
+
+                    epgDetailAndArchiveColumn
+                        .frame(maxWidth: .infinity)
+                        .focusSection()
+                }
+                .padding(.horizontal, 56)
+                .padding(.bottom, 50)
             }
         }
-        .onAppear {
-            if selectedChannel == nil {
-                selectedChannel = appState.visibleLiveChannels.first
-                if let ch = selectedChannel {
-                    selectedProgram = appState.epgByStreamID[ch.streamID]?.first(where: \.isCurrentlyAiring)
+        .padding(.top, 10)
+    }
+
+    // MARK: - Left Pane: Fast Vertical Channel List (1 Click = Play Live, Focus = Load EPG)
+
+    private var channelListColumn: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(spacing: 12) {
+                ForEach(appState.visibleLiveChannels.prefix(250)) { channel in
+                    ChannelListRowButton(
+                        channel: channel,
+                        isSelectedChannel: activeChannel?.id == channel.id,
+                        currentProgram: appState.epgByStreamID[channel.streamID]?.first(where: \.isCurrentlyAiring)
+                    ) {
+                        appState.play(channel)
+                    } onFocus: {
+                        focusedChannel = channel
+                        Task { await appState.loadEPGIfNeeded(for: channel) }
+                    }
                 }
             }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
         }
     }
 
-    private var previewBanner: some View {
-        let channel = selectedChannel ?? appState.visibleLiveChannels.first
-        let program = selectedProgram ?? channel.flatMap { appState.epgByStreamID[$0.streamID]?.first(where: \.isCurrentlyAiring) }
+    // MARK: - Right Pane: Channel Spotlight + EPG & TV Archive List
 
-        return HStack(alignment: .bottom, spacing: 32) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    Text(channel?.title ?? "Live TV")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(Color(red: 0.62, green: 0.50, blue: 1.0))
+    private var epgDetailAndArchiveColumn: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if let channel = activeChannel {
+                let programs = appState.epgByStreamID[channel.streamID] ?? []
+                let liveProgram = programs.first(where: \.isCurrentlyAiring)
 
-                    if channel?.tvArchiveEnabled == true {
-                        Label("7-dňový TV Archív", systemImage: "clock.arrow.circlepath")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.12), in: Capsule())
+                // Spotlight Liquid Glass Card
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 14) {
+                        ArtworkImageView(urlString: channel.posterURL, contentMode: .fit)
+                            .frame(width: 64, height: 64)
+                            .padding(8)
+                            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) {
+                                Text(channel.title)
+                                    .font(.system(size: 30, weight: .bold))
+                                    .foregroundStyle(.white)
+
+                                if channel.tvArchiveEnabled {
+                                    Text("↺ Archív \(max(1, channel.tvArchiveDurationDays))d")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(BrandTheme.accentCyan)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(BrandTheme.accentCyan.opacity(0.16), in: Capsule())
+                                }
+                            }
+
+                            Text(liveProgram?.title ?? "Živé vysielanie • \(channel.genres.first ?? "TV")")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(BrandTheme.accentViolet)
+                                .lineLimit(1)
+                        }
+                        Spacer()
                     }
-                }
 
-                Text(program?.title ?? "Živé vysielanie")
-                    .font(.system(size: 38, weight: .bold))
-                    .foregroundStyle(.white)
+                    if let desc = liveProgram?.descriptionText, !desc.isEmpty {
+                        Text(desc)
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(2)
+                    }
 
-                Text(program?.descriptionText ?? channel?.synopsis ?? "")
-                    .font(.callout)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(2)
-                    .frame(maxWidth: 820, alignment: .leading)
-
-                HStack(spacing: 16) {
-                    if let channel {
+                    HStack(spacing: 16) {
                         Button {
                             appState.play(channel)
                         } label: {
@@ -98,153 +146,188 @@ public struct EPGTimelineView: View {
                                 Image(systemName: "play.fill")
                                 Text("Sledovať naživo")
                             }
-                            .font(.headline)
-                            .padding(.horizontal, 28)
-                            .padding(.vertical, 14)
-                            .background(Color(red: 0.45, green: 0.30, blue: 1.0), in: Capsule())
+                            .font(.system(size: 18, weight: .bold))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true, horizontalPadding: 28, verticalPadding: 13))
 
-                        if let program, program.hasArchive {
+                        if let liveProgram, channel.tvArchiveEnabled {
                             Button {
-                                appState.play(channel, catchupProgram: program)
+                                appState.play(channel, catchupProgram: liveProgram)
                             } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                    Text(program.isCurrentlyAiring ? "Spustiť od začiatku" : "Prehrať z archívu")
+                                    Image(systemName: "backward.end.fill")
+                                    Text("Spustiť od začiatku")
                                 }
-                                .font(.headline)
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 14)
-                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .font(.system(size: 18, weight: .semibold))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 24, verticalPadding: 13))
                         }
                     }
                 }
-                .padding(.top, 6)
-            }
+                .padding(26)
+                .background(LiquidGlassBackground(cornerRadius: 24))
 
-            Spacer()
-        }
-        .padding(.horizontal, 60)
-        .padding(.top, 12)
-    }
+                // EPG & Catch-up Program List
+                Text("Programový sprievodca (EPG) a TV Archív")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
 
-    private func channelEPGRow(_ channel: MediaItem) -> some View {
-        let programs = appState.epgByStreamID[channel.streamID] ?? DemoCatalog.sampleEPG(for: channel.streamID)
-
-        return HStack(spacing: 18) {
-            // Left Channel Header Cell
-            Button {
-                selectedChannel = channel
-                appState.play(channel)
-            } label: {
-                HStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(red: 0.49, green: 0.36, blue: 1.0).opacity(0.22))
-                        .frame(width: 48, height: 48)
-                        .overlay(
-                            Image(systemName: "tv.fill")
-                                .foregroundStyle(Color(red: 0.68, green: 0.58, blue: 1.0))
-                        )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(channel.title)
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(channel.providerName)
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.55))
-                            .lineLimit(1)
+                if programs.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock")
+                            .foregroundStyle(.white.opacity(0.5))
+                        Text("EPG program pre túto stanicu sa načítava alebo ho poskytovateľ neposiela.")
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.6))
                     }
-                    Spacer()
-                }
-                .padding(.horizontal, 18)
-                .frame(width: 310, height: 86)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-            }
-            .buttonStyle(.plain)
-
-            // Right Horizontal Program Slots
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(programs) { program in
-                        programSlotButton(channel: channel, program: program)
-                    }
-                }
-            }
-        }
-    }
-
-    private func programSlotButton(channel: MediaItem, program: EPGProgram) -> some View {
-        let isLive = program.isCurrentlyAiring
-        let isSelected = selectedProgram?.id == program.id
-
-        return Button {
-            selectedChannel = channel
-            selectedProgram = program
-            appState.ambientBackdropURL = channel.backdropURL
-            if program.isPastCatchupAvailable {
-                appState.play(channel, catchupProgram: program)
-            } else {
-                appState.play(channel)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text("\(timeFormatter.string(from: program.startDate)) – \(timeFormatter.string(from: program.endDate))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(isLive ? Color(red: 0.72, green: 0.62, blue: 1.0) : .white.opacity(0.6))
-
-                    if isLive {
-                        Text("NAŽIVO")
-                            .font(.system(size: 11, weight: .heavy))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.49, green: 0.36, blue: 1.0), in: Capsule())
-                    } else if program.isPastCatchupAvailable {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
-                }
-
-                Text(program.title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                if isLive {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.16)).frame(height: 4)
-                            Capsule()
-                                .fill(Color(red: 0.49, green: 0.36, blue: 1.0))
-                                .frame(width: geo.size.width * program.liveProgress, height: 4)
-                        }
-                    }
-                    .frame(height: 4)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LiquidGlassBackground(cornerRadius: 20))
                 } else {
-                    Spacer(minLength: 4)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 10) {
+                            ForEach(programs) { program in
+                                EPGProgramRowButton(
+                                    channel: channel,
+                                    program: program,
+                                    timeLabel: "\(timeFormatter.string(from: program.startDate)) – \(timeFormatter.string(from: program.endDate))"
+                                ) {
+                                    if program.isPastCatchupAvailable || (program.isCurrentlyAiring && channel.tvArchiveEnabled) {
+                                        appState.play(channel, catchupProgram: program)
+                                    } else {
+                                        appState.play(channel)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                    }
                 }
             }
-            .padding(14)
-            .frame(width: 320, height: 86, alignment: .leading)
+        }
+    }
+}
+
+private struct ChannelListRowButton: View {
+    let channel: MediaItem
+    let isSelectedChannel: Bool
+    let currentProgram: EPGProgram?
+    let onSelect: () -> Void
+    let onFocus: () -> Void
+
+    @State private var isFocused: Bool = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 14) {
+                ArtworkImageView(urlString: channel.posterURL, contentMode: .fit)
+                    .frame(width: 52, height: 52)
+                    .padding(6)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(channel.title)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Text(currentProgram?.title ?? channel.genres.first ?? "Live TV")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if channel.tvArchiveEnabled {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(BrandTheme.accentCyan)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
             .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isLive ? Color(red: 0.49, green: 0.36, blue: 1.0).opacity(0.20) : Color.white.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(
-                        isSelected ? Color(red: 0.56, green: 0.42, blue: 1.0) : (isLive ? Color(red: 0.49, green: 0.36, blue: 1.0).opacity(0.55) : Color.white.opacity(0.08)),
-                        lineWidth: isSelected ? 2.5 : 1
-                    )
+                LiquidGlassBackground(
+                    cornerRadius: 18,
+                    isFocused: isFocused,
+                    isSelected: isSelectedChannel
+                )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            LiquidGlassCardButtonStyle(cornerRadius: 18) { focused in
+                isFocused = focused
+                if focused { onFocus() }
+            }
+        )
+    }
+}
+
+private struct EPGProgramRowButton: View {
+    let channel: MediaItem
+    let program: EPGProgram
+    let timeLabel: String
+    let action: () -> Void
+
+    @State private var isFocused: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Text(timeLabel)
+                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(program.isCurrentlyAiring ? BrandTheme.accentCyan : .white.opacity(0.65))
+                    .frame(width: 145, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(program.title)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    if program.isCurrentlyAiring {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.18)).frame(height: 4)
+                                Capsule()
+                                    .fill(BrandTheme.accentViolet)
+                                    .frame(width: geo.size.width * program.liveProgress, height: 4)
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                }
+
+                Spacer()
+
+                if program.isCurrentlyAiring {
+                    Text("NAŽIVO")
+                        .font(.system(size: 12, weight: .heavy))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(BrandTheme.accentViolet, in: Capsule())
+                } else if program.isPastCatchupAvailable {
+                    Label("Prehrať", systemImage: "clock.arrow.circlepath")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(BrandTheme.accentCyan)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(
+                LiquidGlassBackground(
+                    cornerRadius: 16,
+                    isFocused: isFocused,
+                    isSelected: program.isCurrentlyAiring
+                )
+            )
+        }
+        .buttonStyle(
+            LiquidGlassCardButtonStyle(cornerRadius: 16) { focused in
+                isFocused = focused
+            }
+        )
     }
 }

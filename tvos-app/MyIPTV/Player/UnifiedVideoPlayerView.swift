@@ -6,11 +6,11 @@ import AVKit
 import VLCKit
 #endif
 
-// MARK: - Hybrid TVVLCKit (FFmpeg/LibVLC HW • .ts / MKV / AC3 / DTS) & Native AVPlayerViewController Engine
+// MARK: - Liquid Glass Hybrid TVVLCKit & AVPlayer Engine with Easy Siri Remote Channel Zapping
 
 public enum ActivePlayerBackend: String, CaseIterable, Identifiable {
-    case vlcEngine = "TVVLCKit (HW • .ts / MKV / DTS)"
-    case nativeAVPlayer = "Apple AVKit (HLS / Dolby Vision)"
+    case vlcEngine = "TVVLCKit HW (.ts / MKV)"
+    case nativeAVPlayer = "Apple AVKit (HLS)"
 
     public var id: String { rawValue }
 }
@@ -26,10 +26,7 @@ public struct UnifiedVideoPlayerView: View {
     @State private var currentPosition: Double = 0
     @State private var totalDuration: Double = 1
     @State private var showOSDOverlay: Bool = true
-    @State private var showTrackSheet: Bool = false
     @State private var showQuickChannelDrawer: Bool = false
-    @State private var selectedAudioTrack: String = "Originál (Dolby Audio)"
-    @State private var selectedSubtitleTrack: String = "Slovenské (UTF-8)"
     @State private var playbackErrorText: String?
 
     public init(request: AppState.PlaybackRequest) {
@@ -43,9 +40,38 @@ public struct UnifiedVideoPlayerView: View {
             playerSurface
                 .ignoresSafeArea()
 
+            // Invisible Siri Remote Surface when OSD is hidden: Click = Open OSD, Up/Down = Zap Live Channel!
+            if !showOSDOverlay && !showQuickChannelDrawer {
+                Button {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        showOSDOverlay = true
+                    }
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .buttonStyle(SilentFullscreenButtonStyle())
+                .onMoveCommand { direction in
+                    guard request.item.kind == .live else {
+                        withAnimation(.easeOut(duration: 0.22)) { showOSDOverlay = true }
+                        return
+                    }
+                    switch direction {
+                    case .up:
+                        zapLiveChannel(offset: -1)
+                    case .down:
+                        zapLiveChannel(offset: 1)
+                    case .left, .right:
+                        withAnimation(.spring(duration: 0.28)) { showQuickChannelDrawer = true }
+                    @unknown default:
+                        break
+                    }
+                }
+            }
+
             if showOSDOverlay {
                 osdOverlay
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.opacity)
             }
 
             if showQuickChannelDrawer && request.item.kind == .live {
@@ -55,24 +81,23 @@ public struct UnifiedVideoPlayerView: View {
         }
         .onAppear {
             configureInitialEngine()
+            scheduleAutoHideOSD()
         }
         .onDisappear {
             saveProgressAndCleanup()
         }
         .onExitCommand {
             if showQuickChannelDrawer {
-                withAnimation(.spring(duration: 0.28)) { showQuickChannelDrawer = false }
+                withAnimation(.spring(duration: 0.25)) { showQuickChannelDrawer = false }
             } else if showOSDOverlay {
-                withAnimation(.easeOut(duration: 0.22)) { showOSDOverlay = false }
+                withAnimation(.easeOut(duration: 0.20)) { showOSDOverlay = false }
             } else {
                 dismiss()
             }
         }
         .onPlayPauseCommand {
             togglePlayPause()
-        }
-        .sheet(isPresented: $showTrackSheet) {
-            audioSubtitleTrackSelector
+            withAnimation(.easeOut(duration: 0.20)) { showOSDOverlay = true }
         }
     }
 
@@ -91,10 +116,11 @@ public struct UnifiedVideoPlayerView: View {
                     totalDuration = max(1, dur)
                 },
                 onErrorFallback: { errMessage in
-                    playbackErrorText = "TVVLCKit fallback → AVKit (\(errMessage))"
+                    playbackErrorText = "Prepínam na AVKit (\(errMessage))"
                     switchToNativeAVPlayerFallback()
                 }
             )
+            .id(request.id)
         } else {
             nativeAVPlayerView
         }
@@ -109,48 +135,52 @@ public struct UnifiedVideoPlayerView: View {
             TVOSAVPlayerRepresentable(player: avPlayer)
         } else {
             ProgressView("Načítavam stream…")
-                .tint(Color(red: 0.49, green: 0.36, blue: 1.0))
+                .tint(BrandTheme.accentViolet)
         }
     }
 
-    // MARK: - Modern Apple TV OSD Overlay
+    // MARK: - Dark Smoked Liquid Glass OSD Overlay
 
     private var osdOverlay: some View {
         VStack {
-            HStack(alignment: .top, spacing: 20) {
+            // Top Info Bar
+            HStack(alignment: .center, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
                         if let catchup = request.catchupProgram {
-                            Label("TV ARCHÍV", systemImage: "clock.arrow.circlepath")
+                            Text("↺ TV ARCHÍV • \(catchup.title)")
                                 .font(.caption.weight(.bold))
+                                .foregroundStyle(BrandTheme.accentCyan)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(Color.orange.opacity(0.9), in: Capsule())
-                            Text(catchup.title)
-                                .font(.headline)
-                                .foregroundStyle(.white.opacity(0.9))
+                                .background(BrandTheme.accentCyan.opacity(0.18), in: Capsule())
                         } else if request.item.kind == .live {
-                            Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
-                                .font(.caption.weight(.bold))
+                            Text("● NAŽIVO")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(Color.red.opacity(0.9), in: Capsule())
+                                .background(Color.red.opacity(0.85), in: Capsule())
                         }
 
-                        Text(backend == .vlcEngine ? "TVVLCKit HW" : "AVKit Native")
+                        Text(backend.rawValue)
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.85))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(Color.white.opacity(0.10), in: Capsule())
                     }
 
                     Text(request.item.title)
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
 
-                    Text("\(request.item.providerName) • \(request.streamURL.pathExtension.uppercased())")
-                        .font(.callout)
-                        .foregroundStyle(.white.opacity(0.72))
+                    if request.item.kind == .live {
+                        Text("Tip: Keď je panel skrytý, šípky Hore/Dole okamžite prepínajú kanály")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.58))
+                    }
                 }
 
                 Spacer()
@@ -158,25 +188,21 @@ public struct UnifiedVideoPlayerView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Label("Zavrieť", systemImage: "xmark")
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
+                    Label("Ukončiť", systemImage: "xmark")
+                        .font(.callout.weight(.bold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white.opacity(0.16))
+                .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 22, verticalPadding: 12))
             }
-            .padding(44)
-            .background(
-                LinearGradient(
-                    colors: [.black.opacity(0.82), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .padding(28)
+            .background(LiquidGlassBackground(cornerRadius: 26))
+            .padding(.horizontal, 44)
+            .padding(.top, 34)
+            .focusSection()
 
             Spacer()
 
-            VStack(spacing: 18) {
+            // Bottom Liquid Glass Controls
+            VStack(spacing: 16) {
                 if let err = playbackErrorText {
                     Text(err)
                         .font(.footnote)
@@ -187,15 +213,13 @@ public struct UnifiedVideoPlayerView: View {
                     VStack(spacing: 8) {
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.20)).frame(height: 7)
                                 Capsule()
-                                    .fill(.white.opacity(0.22))
-                                    .frame(height: 8)
-                                Capsule()
-                                    .fill(Color(red: 0.49, green: 0.36, blue: 1.0))
-                                    .frame(width: geo.size.width * min(max(currentPosition / totalDuration, 0.01), 1.0), height: 8)
+                                    .fill(BrandTheme.accentViolet)
+                                    .frame(width: geo.size.width * min(max(currentPosition / totalDuration, 0.01), 1.0), height: 7)
                             }
                         }
-                        .frame(height: 8)
+                        .frame(height: 7)
 
                         HStack {
                             Text(formatSeconds(currentPosition))
@@ -203,11 +227,36 @@ public struct UnifiedVideoPlayerView: View {
                             Text("-\(formatSeconds(max(0, totalDuration - currentPosition)))")
                         }
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(.white.opacity(0.72))
                     }
                 }
 
-                HStack(spacing: 16) {
+                HStack(spacing: 14) {
+                    if request.item.kind == .live {
+                        Button {
+                            withAnimation(.spring(duration: 0.28)) {
+                                showQuickChannelDrawer.toggle()
+                            }
+                        } label: {
+                            Label("Zoznam staníc", systemImage: "list.tv")
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true))
+
+                        Button {
+                            zapLiveChannel(offset: -1)
+                        } label: {
+                            Label("Predch. kanál", systemImage: "chevron.up")
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle())
+
+                        Button {
+                            zapLiveChannel(offset: 1)
+                        } label: {
+                            Label("Ďalší kanál", systemImage: "chevron.down")
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle())
+                    }
+
                     if request.item.kind == .live,
                        let currentProgram = appState.epgByStreamID[request.item.streamID]?.first(where: \.isCurrentlyAiring),
                        request.catchupProgram == nil,
@@ -217,32 +266,18 @@ public struct UnifiedVideoPlayerView: View {
                         } label: {
                             Label("Od začiatku", systemImage: "backward.end.fill")
                         }
-                    }
-
-                    if request.item.kind == .live {
-                        Button {
-                            withAnimation(.spring(duration: 0.3)) {
-                                showQuickChannelDrawer.toggle()
-                            }
-                        } label: {
-                            Label("Kanály & EPG", systemImage: "list.and.film")
-                        }
-                    }
-
-                    Button {
-                        showTrackSheet = true
-                    } label: {
-                        Label("Audio & Titulky", systemImage: "captions.bubble")
+                        .buttonStyle(LiquidGlassPillButtonStyle())
                     }
 
                     Button {
                         toggleEngineManually()
                     } label: {
                         Label(
-                            backend == .vlcEngine ? "Prepnúť na AVPlayer" : "Prepnúť na TVVLCKit",
+                            backend == .vlcEngine ? "Engine: TVVLCKit → AVKit" : "Engine: AVKit → TVVLCKit",
                             systemImage: "cpu"
                         )
                     }
+                    .buttonStyle(LiquidGlassPillButtonStyle())
 
                     Spacer()
 
@@ -251,108 +286,88 @@ public struct UnifiedVideoPlayerView: View {
                             showOSDOverlay = false
                         }
                     } label: {
-                        Label("Skryť panel", systemImage: "chevron.down")
+                        Label("Skryť", systemImage: "chevron.down")
                     }
+                    .buttonStyle(LiquidGlassPillButtonStyle())
                 }
             }
-            .padding(44)
-            .background(
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.88)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .padding(28)
+            .background(LiquidGlassBackground(cornerRadius: 26))
+            .padding(.horizontal, 44)
+            .padding(.bottom, 34)
+            .focusSection()
         }
     }
 
-    // MARK: - Live TV Quick Channel Zapper Drawer
+    // MARK: - Dark Smoked Liquid Glass Quick Channel Drawer
 
     private var quickChannelZapperDrawer: some View {
         HStack {
             Spacer()
             VStack(alignment: .leading, spacing: 18) {
-                Text("Rýchle prepnutie kanála")
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
+                HStack {
+                    Text("Rýchly výber stanice")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        withAnimation(.spring(duration: 0.25)) { showQuickChannelDrawer = false }
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 14, verticalPadding: 10))
+                }
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(appState.visibleLiveChannels) { channel in
-                            let nowPlaying = appState.epgByStreamID[channel.streamID]?.first(where: \.isCurrentlyAiring)
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(appState.visibleLiveChannels.prefix(150)) { channel in
                             Button {
+                                showQuickChannelDrawer = false
                                 appState.play(channel)
                             } label: {
-                                HStack(spacing: 14) {
+                                HStack(spacing: 12) {
                                     Circle()
-                                        .fill(channel.id == request.item.id ? Color(red: 0.49, green: 0.36, blue: 1.0) : .white.opacity(0.2))
-                                        .frame(width: 10, height: 10)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(channel.title)
-                                            .font(.headline)
-                                            .foregroundStyle(.white)
-                                        if let nowPlaying {
-                                            Text(nowPlaying.title)
-                                                .font(.caption)
-                                                .foregroundStyle(.white.opacity(0.7))
-                                                .lineLimit(1)
-                                        }
-                                    }
+                                        .fill(channel.id == request.item.id ? BrandTheme.accentCyan : Color.white.opacity(0.25))
+                                        .frame(width: 9, height: 9)
+                                    Text(channel.title)
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
                                     Spacer()
                                 }
-                                .padding(14)
-                                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LiquidGlassPillButtonStyle(isSelected: channel.id == request.item.id, horizontalPadding: 18, verticalPadding: 12))
                         }
                     }
                 }
             }
-            .padding(32)
-            .frame(width: 480)
-            .background(.ultraThinMaterial)
+            .padding(30)
+            .frame(width: 500)
+            .background(LiquidGlassBackground(cornerRadius: 28))
+            .padding(28)
+            .focusSection()
         }
     }
 
-    private var audioSubtitleTrackSelector: some View {
-        NavigationStack {
-            List {
-                Section("Zvuková stopa (Audio)") {
-                    ForEach(["Originál (Dolby Audio)", "Slovenský dabing (AC3 5.1)", "Český dabing (AAC)"], id: \.self) { track in
-                        Button {
-                            selectedAudioTrack = track
-                        } label: {
-                            HStack {
-                                Text(track)
-                                Spacer()
-                                if selectedAudioTrack == track {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-                Section("Titulky (Subtitles)") {
-                    ForEach(["Vypnuté", "Slovenské (UTF-8)", "České", "English (SDH)"], id: \.self) { sub in
-                        Button {
-                            selectedSubtitleTrack = sub
-                        } label: {
-                            HStack {
-                                Text(sub)
-                                Spacer()
-                                if selectedSubtitleTrack == sub {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
+    // MARK: - Helpers & Channel Zapping
+
+    private func zapLiveChannel(offset: Int) {
+        let channels = appState.visibleLiveChannels
+        guard !channels.isEmpty else { return }
+        let currentIdx = channels.firstIndex(where: { $0.id == request.item.id }) ?? 0
+        let nextIdx = (currentIdx + offset + channels.count) % channels.count
+        appState.play(channels[nextIdx])
+    }
+
+    private func scheduleAutoHideOSD() {
+        Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if !showQuickChannelDrawer {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    showOSDOverlay = false
                 }
             }
-            .navigationTitle("Audio & Titulky")
         }
     }
-
-    // MARK: - Engine Lifecycle
 
     private func configureInitialEngine() {
         let ext = request.streamURL.pathExtension.lowercased()
@@ -371,7 +386,11 @@ public struct UnifiedVideoPlayerView: View {
     private func switchToNativeAVPlayerFallback() {
         backend = .nativeAVPlayer
         let url = request.fallbackHLSURL ?? request.streamURL
-        let player = AVPlayer(url: url)
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "IPTVSmartersPro/1.1.1"]
+        ])
+        let playerItem = AVPlayerItem(asset: asset)
+        let player = AVPlayer(playerItem: playerItem)
         if request.startPositionSeconds > 5 {
             let target = CMTime(seconds: request.startPositionSeconds, preferredTimescale: 600)
             player.seek(to: target)
@@ -424,7 +443,13 @@ public struct UnifiedVideoPlayerView: View {
     }
 }
 
-// MARK: - Native Apple TV AVPlayerViewController Bridge (HDR / Frame-Rate Match)
+private struct SilentFullscreenButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+// MARK: - Native Apple TV AVPlayerViewController Bridge
 
 private struct TVOSAVPlayerRepresentable: UIViewControllerRepresentable {
     let player: AVPlayer
@@ -443,7 +468,7 @@ private struct TVOSAVPlayerRepresentable: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - TVVLCKit (VLCMediaPlayer) UIViewControllerRepresentable Bridge for tvOS
+// MARK: - TVVLCKit (VLCMediaPlayer) Bridge with Unsecured HTTP & User-Agent Support
 
 #if canImport(VLCKit)
 private struct TVVLCPlayerRepresentable: UIViewControllerRepresentable {
@@ -462,7 +487,9 @@ private struct TVVLCPlayerRepresentable: UIViewControllerRepresentable {
 
         let media = VLCMedia(url: url)
         media.addOptions([
-            "network-caching": isLive ? 1400 : 2500,
+            "network-caching": isLive ? 1500 : 2500,
+            "http-user-agent": "IPTVSmartersPro/1.1.1",
+            "http-reconnect": 1,
             "deinterlace": isLive ? 1 : 0
         ])
         player.media = media

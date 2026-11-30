@@ -1,15 +1,16 @@
 import SwiftUI
 
-// MARK: - Movies / Series / Sports / Library Browse Screen (Screenshot 1 Inspiration)
+// MARK: - Movies / Series / Sports / Library Browse Screen (Predictable 5-Column Siri Remote Grid)
 
 public struct CatalogBrowseView: View {
     @Environment(AppState.self) private var appState
     public let mode: MainTab
 
-    @State private var activeScrubberLetter: String = "S"
-    @State private var showPINPromptForAdult: Bool = false
+    @State private var showPINOverlay: Bool = false
     @State private var enteredPIN: String = ""
     @State private var pinError: Bool = false
+
+    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 28), count: 5)
 
     public init(mode: MainTab) {
         self.mode = mode
@@ -25,97 +26,81 @@ public struct CatalogBrowseView: View {
         }
     }
 
+    private var categoryNames: [String] {
+        switch mode {
+        case .movies: return appState.movieCategoryNames
+        case .series: return appState.seriesCategoryNames
+        default: return []
+        }
+    }
+
     public var body: some View {
-        ZStack(alignment: .trailing) {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 30) {
-                        // Title + "⇄ Browse options A-Z" Button
-                        headerBar
+        ZStack {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 28) {
+                    headerBar
+                        .focusSection()
 
-                        // Category Filter Pills Row
-                        if mode == .movies || mode == .series {
-                            categoryFilterRow
-                        }
+                    if !categoryNames.isEmpty {
+                        categoryFilterRow
+                            .focusSection()
+                    }
 
-                        if mode == .library && !appState.continueWatching.isEmpty {
-                            VStack(alignment: .leading, spacing: 18) {
-                                Text("Continue watching")
-                                    .font(.system(size: 25, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 60)
+                    if mode == .library && !appState.continueWatching.isEmpty {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("Rozpozerané (Continue watching)")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 56)
 
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 24) {
-                                        ForEach(appState.continueWatching) { entry in
-                                            ContinueWatchingCardView(entry: entry)
-                                        }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 24) {
+                                    ForEach(appState.continueWatching) { entry in
+                                        ContinueWatchingCardView(entry: entry)
                                     }
-                                    .padding(.horizontal, 60)
                                 }
+                                .padding(.horizontal, 56)
+                                .padding(.vertical, 10)
                             }
                         }
+                        .focusSection()
+                    }
 
-                        // Section Header: "New at your providers"
-                        Text(sectionSubtitle)
-                            .font(.system(size: 25, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 60)
-                            .padding(.top, 8)
-
-                        // Poster Cards Shelf / Grid
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 245, maximum: 265), spacing: 28)],
-                            alignment: .leading,
-                            spacing: 38
-                        ) {
+                    if items.isEmpty {
+                        VStack(spacing: 14) {
+                            Image(systemName: "film.stack")
+                                .font(.system(size: 46))
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text(mode == .library ? "Zatiaľ nemáš uložené žiadne položky vo Watchliste (+)." : "V tejto kategórii nie sú žiadne položky.")
+                                .font(.title3)
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 80)
+                    } else {
+                        LazyVGrid(columns: gridColumns, spacing: 38) {
                             ForEach(items) { item in
                                 MoviePosterCardView(item: item)
-                                    .id(item.id)
                             }
                         }
-                        .padding(.horizontal, 60)
-                        .padding(.trailing, 44)
+                        .padding(.horizontal, 56)
                         .padding(.bottom, 90)
-                    }
-                    .padding(.top, 26)
-                }
-                .overlay(alignment: .trailing) {
-                    if mode == .movies || mode == .series {
-                        AlphabetScrubberRail(activeLetter: activeScrubberLetter) { letter in
-                            activeScrubberLetter = letter
-                            if let match = items.first(where: { $0.indexLetter == letter }) {
-                                withAnimation(.spring(duration: 0.35)) {
-                                    proxy.scrollTo(match.id, anchor: .topLeading)
-                                }
-                            }
-                        }
-                        .padding(.trailing, 24)
+                        .focusSection()
                     }
                 }
+                .padding(.top, 20)
             }
-        }
-        .alert("Rodičovský zámok (18+)", isPresented: $showPINPromptForAdult) {
-            SecureField("4-miestny PIN (predvolený 1234)", text: $enteredPIN)
-            Button("Odomknúť") {
-                if appState.unlockCategory("adult_locked", enteredPIN: enteredPIN) {
-                    pinError = false
-                    enteredPIN = ""
-                } else {
-                    pinError = true
-                    enteredPIN = ""
-                }
+
+            if showPINOverlay {
+                parentalPINLiquidOverlay
             }
-            Button("Zrušiť", role: .cancel) { enteredPIN = "" }
-        } message: {
-            Text(pinError ? "Nesprávny PIN kód. Skúste znova." : "Zadajte PIN profilu \(appState.activeProfile.name) pre zobrazenie zamknutých kategórií.")
         }
     }
 
     private var headerBar: some View {
         HStack(alignment: .center) {
             Text(mode.localizedTitle)
-                .font(.system(size: 54, weight: .bold))
+                .font(.system(size: 48, weight: .bold))
                 .foregroundStyle(.white)
 
             Spacer()
@@ -123,69 +108,91 @@ public struct CatalogBrowseView: View {
             Button {
                 cycleSortOption()
             } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "slider.horizontal.3")
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Zoradiť:")
                         .font(.system(size: 17, weight: .semibold))
-                    Text("Browse options")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
                     Text(appState.sortOption.rawValue)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(BrandTheme.accentCyan)
                 }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 15)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 24, verticalPadding: 13))
         }
-        .padding(.horizontal, 60)
+        .padding(.horizontal, 56)
     }
 
     private var categoryFilterRow: some View {
         let activeCategory = (mode == .movies) ? appState.selectedMovieCategory : appState.selectedSeriesCategory
 
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(appState.movieGenrePills, id: \.self) { genre in
-                    CategoryFilterPill(title: genre, isSelected: activeCategory == genre) {
+            HStack(spacing: 12) {
+                ForEach(categoryNames, id: \.self) { catName in
+                    CategoryFilterPill(title: catName, isSelected: activeCategory == catName) {
                         if mode == .movies {
-                            appState.selectedMovieCategory = genre
+                            appState.selectedMovieCategory = catName
                         } else {
-                            appState.selectedSeriesCategory = genre
+                            appState.selectedSeriesCategory = catName
                         }
                     }
                 }
 
-                CategoryFilterPill(title: "All categories", isSelected: false, trailingIcon: "chevron.down") {
-                    if mode == .movies {
-                        appState.selectedMovieCategory = "All"
-                    } else {
-                        appState.selectedSeriesCategory = "All"
-                    }
-                }
-
-                if appState.isCategoryLocked("adult_locked") {
-                    CategoryFilterPill(title: "18+ Locked", isSelected: false, trailingIcon: "lock.fill") {
-                        showPINPromptForAdult = true
+                if appState.hasLockedRestrictedCategories {
+                    CategoryFilterPill(title: "18+ Zamknuté", isSelected: false, trailingIcon: "lock.fill") {
+                        showPINOverlay = true
                     }
                 }
             }
-            .padding(.horizontal, 60)
+            .padding(.horizontal, 56)
+            .padding(.vertical, 8)
         }
     }
 
-    private var sectionSubtitle: String {
-        switch mode {
-        case .movies, .series:
-            return "New at your providers"
-        case .sports:
-            return "Live Sports & Match Replays"
-        case .library:
-            return "Saved in Your Watchlist (+)"
-        default:
-            return "Catalog"
+    private var parentalPINLiquidOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.84).ignoresSafeArea()
+
+            VStack(spacing: 22) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(BrandTheme.accentViolet)
+
+                Text("Rodičovský zámok")
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+
+                Text(pinError ? "Nesprávny PIN kód. Skús znova." : "Zadaj 4-miestny PIN profilu (predvolený: 1234)")
+                    .font(.callout)
+                    .foregroundStyle(pinError ? .red : .white.opacity(0.7))
+
+                SecureField("PIN", text: $enteredPIN)
+                    .frame(width: 260)
+                    .environment(\.colorScheme, .dark)
+
+                HStack(spacing: 16) {
+                    Button("Odomknúť") {
+                        if appState.unlockRestrictedCategories(enteredPIN: enteredPIN) {
+                            pinError = false
+                            enteredPIN = ""
+                            showPINOverlay = false
+                        } else {
+                            pinError = true
+                            enteredPIN = ""
+                        }
+                    }
+                    .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true))
+
+                    Button("Zrušiť") {
+                        enteredPIN = ""
+                        pinError = false
+                        showPINOverlay = false
+                    }
+                    .buttonStyle(LiquidGlassPillButtonStyle())
+                }
+            }
+            .padding(44)
+            .background(LiquidGlassBackground(cornerRadius: 28))
         }
     }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Home Screen (Full-Bleed Hero Banner + "Continue watching" + "New at your providers")
+// MARK: - Home Screen (Liquid Glass Hero + Live TV Quick Shelf + Continue Watching + VOD)
 
 public struct HomeScreenView: View {
     @Environment(AppState.self) private var appState
@@ -9,198 +9,301 @@ public struct HomeScreenView: View {
     public init() {}
 
     private var featuredItems: [MediaItem] {
-        Array(appState.movies.prefix(3))
-    }
-
-    private var currentHero: MediaItem {
-        guard !featuredItems.isEmpty else { return DemoCatalog.movies[0] }
-        return featuredItems[heroIndex % featuredItems.count]
+        let pool = !appState.movies.isEmpty ? appState.movies : (!appState.series.isEmpty ? appState.series : appState.liveChannels)
+        return Array(pool.prefix(5))
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 46) {
-                heroShowcaseSection
-
-                if !appState.continueWatching.isEmpty {
-                    continueWatchingShelf
-                }
-
-                newAtProvidersShelf
+        if appState.isSyncing && appState.liveChannels.isEmpty && appState.movies.isEmpty {
+            VStack(spacing: 20) {
+                Spacer()
+                ProgressView()
+                    .scaleEffect(1.5)
+                    .tint(BrandTheme.accentViolet)
+                Text(appState.syncStatusMessage.isEmpty ? "Synchronizujem tvoj Xtream účet…" : appState.syncStatusMessage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
             }
-            .padding(.bottom, 90)
-        }
-        .onAppear {
-            appState.ambientBackdropURL = currentHero.backdropURL
+        } else if featuredItems.isEmpty {
+            VStack(spacing: 20) {
+                Spacer()
+                Image(systemName: "tv.and.mediabox")
+                    .font(.system(size: 56))
+                    .foregroundStyle(BrandTheme.accentViolet)
+                Text("Žiadne položky v playliste")
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+                Button {
+                    Task { await appState.syncAllEnabledProviders() }
+                } label: {
+                    Label("Obnoviť playlist", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(LiquidGlassPillButtonStyle(prominentViolet: true))
+                Spacer()
+            }
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 42) {
+                    heroShowcaseSection
+                        .focusSection()
+
+                    if !appState.continueWatching.isEmpty {
+                        continueWatchingShelf
+                            .focusSection()
+                    }
+
+                    if !appState.visibleLiveChannels.isEmpty {
+                        liveChannelsQuickShelf
+                            .focusSection()
+                    }
+
+                    if !appState.visibleMovies.isEmpty {
+                        moviesShelf
+                            .focusSection()
+                    }
+                }
+                .padding(.bottom, 90)
+            }
+            .onAppear {
+                if let first = featuredItems.first {
+                    appState.ambientBackdropURL = first.backdropURL ?? first.posterURL
+                }
+            }
         }
     }
 
-    // MARK: - Full-Bleed Hero Section (Screenshot 2 Inspiration)
+    // MARK: - Full-Bleed Liquid Glass Hero Section
 
     private var heroShowcaseSection: some View {
-        let hero = currentHero
+        let hero = featuredItems[heroIndex % featuredItems.count]
         let inWatchlist = appState.isInWatchlist(hero)
 
         return HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Trending movies")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.75))
+            VStack(alignment: .leading, spacing: 14) {
+                Text(hero.providerName)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(BrandTheme.accentCyan)
 
                 Text(hero.title.uppercased())
-                    .font(.system(size: 76, weight: .black, design: .default))
-                    .tracking(2)
+                    .font(.system(size: 62, weight: .black))
+                    .lineLimit(2)
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.65), radius: 18, y: 6)
 
-                HStack(spacing: 18) {
-                    if let year = hero.year {
-                        Text(year)
+                HStack(spacing: 16) {
+                    if let year = hero.year { Text(year) }
+                    if let duration = hero.formattedDuration { Text(duration) }
+                    if let rating = hero.rating, rating > 0 {
+                        Label(String(format: "%.1f", rating), systemImage: "star.fill")
+                            .foregroundStyle(.yellow)
                     }
-                    if let duration = hero.formattedDuration {
-                        Text(duration)
-                    }
-                    Text(hero.genres.joined(separator: ", "))
+                    Text(hero.genres.prefix(2).joined(separator: " • "))
                 }
-                .font(.system(size: 19, weight: .medium))
+                .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.white.opacity(0.78))
 
-                Text(hero.synopsis)
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .lineSpacing(4)
-                    .lineLimit(3)
-                    .frame(maxWidth: 690, alignment: .leading)
+                if !hero.synopsis.isEmpty {
+                    Text(hero.synopsis)
+                        .font(.system(size: 19))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .lineLimit(3)
+                        .frame(maxWidth: 720, alignment: .leading)
+                }
 
-                // Hero Action Buttons: [▶ Play]  [More info]  [+]
                 HStack(spacing: 16) {
                     Button {
                         appState.play(hero)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 18, weight: .bold))
-                            Text("Play")
-                                .font(.system(size: 20, weight: .bold))
+                            Text("Prehrať")
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 36)
-                        .padding(.vertical, 16)
-                        .background(BrandTheme.accentViolet, in: Capsule())
-                        .shadow(color: BrandTheme.accentViolet.opacity(0.5), radius: 18, y: 6)
+                        .font(.system(size: 20, weight: .bold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(
+                        LiquidGlassPillButtonStyle(
+                            prominentViolet: true,
+                            horizontalPadding: 34,
+                            verticalPadding: 15
+                        )
+                    )
 
-                    Button {
-                        appState.activeDetailItem = hero
-                    } label: {
-                        Text("More info")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 30)
-                            .padding(.vertical, 16)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    if hero.kind != .live {
+                        Button {
+                            appState.activeDetailItem = hero
+                        } label: {
+                            Text("Detail")
+                                .font(.system(size: 19, weight: .semibold))
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 28, verticalPadding: 15))
                     }
-                    .buttonStyle(.plain)
 
                     Button {
                         appState.toggleWatchlist(hero)
                     } label: {
                         Image(systemName: inWatchlist ? "checkmark" : "plus")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 56, height: 56)
-                            .background(Color.white.opacity(0.10), in: Circle())
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                            .font(.system(size: 19, weight: .bold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidGlassPillButtonStyle(isSelected: inWatchlist, horizontalPadding: 20, verticalPadding: 15))
+
+                    if featuredItems.count > 1 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.35)) {
+                                heroIndex = (heroIndex + 1) % featuredItems.count
+                                let next = featuredItems[heroIndex]
+                                appState.ambientBackdropURL = next.backdropURL ?? next.posterURL
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 18, weight: .bold))
+                        }
+                        .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 15))
+                    }
                 }
-                .padding(.top, 10)
+                .padding(.top, 8)
             }
 
             Spacer()
-
-            // Hero Slide Pagination Dots on Right
-            HStack(spacing: 8) {
-                ForEach(featuredItems.indices, id: \.self) { idx in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.4)) {
-                            heroIndex = idx
-                            appState.ambientBackdropURL = featuredItems[idx].backdropURL
-                        }
-                    } label: {
-                        Capsule()
-                            .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.35))
-                            .frame(width: idx == heroIndex ? 26 : 8, height: 6)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 60)
-        .padding(.top, 95)
+        .padding(.horizontal, 56)
+        .padding(.top, 64)
     }
 
-    // MARK: - "Continue watching" Row
+    // MARK: - Continue Watching Row
 
     private var continueWatchingShelf: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Continue watching")
-                    .font(.system(size: 26, weight: .bold))
+                Text("Rozpozerané (Continue watching)")
+                    .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
-
                 Spacer()
-
                 Button {
                     appState.selectedTab = .library
                 } label: {
-                    HStack(spacing: 6) {
-                        Text("All")
-                        Image(systemName: "chevron.right")
-                            .font(.caption.bold())
-                    }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.10), in: Capsule())
+                    Text("Všetko ›")
+                        .font(.system(size: 16, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
             }
-            .padding(.horizontal, 60)
+            .padding(.horizontal, 56)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 24) {
-                    ForEach(appState.continueWatching) { progress in
+                    ForEach(appState.continueWatching.prefix(15)) { progress in
                         ContinueWatchingCardView(entry: progress)
                     }
                 }
-                .padding(.horizontal, 60)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 56)
+                .padding(.vertical, 14)
             }
         }
     }
 
-    // MARK: - "New at your providers" Multi-Xtream Shelf
+    // MARK: - Quick Live TV Channels Shelf
 
-    private var newAtProvidersShelf: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("New at your providers")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 60)
+    private var liveChannelsQuickShelf: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Živé TV vysielanie")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    appState.selectedTab = .liveTV
+                } label: {
+                    Text("EPG Program ›")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
+            }
+            .padding(.horizontal, 56)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 28) {
-                    ForEach(appState.visibleMovies) { movie in
+                HStack(spacing: 22) {
+                    ForEach(appState.visibleLiveChannels.prefix(20)) { channel in
+                        LiveChannelQuickCard(channel: channel)
+                    }
+                }
+                .padding(.horizontal, 56)
+                .padding(.vertical, 14)
+            }
+        }
+    }
+
+    // MARK: - New Movies Shelf
+
+    private var moviesShelf: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Nové filmy u poskytovateľa")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    appState.selectedTab = .movies
+                } label: {
+                    Text("Katalóg ›")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .buttonStyle(LiquidGlassPillButtonStyle(horizontalPadding: 18, verticalPadding: 8))
+            }
+            .padding(.horizontal, 56)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 26) {
+                    ForEach(appState.visibleMovies.prefix(20)) { movie in
                         MoviePosterCardView(item: movie)
                     }
                 }
-                .padding(.horizontal, 60)
+                .padding(.horizontal, 56)
                 .padding(.vertical, 16)
             }
         }
+    }
+}
+
+private struct LiveChannelQuickCard: View {
+    @Environment(AppState.self) private var appState
+    let channel: MediaItem
+    @State private var isFocused: Bool = false
+
+    var body: some View {
+        Button {
+            appState.play(channel)
+        } label: {
+            HStack(spacing: 16) {
+                ArtworkImageView(urlString: channel.posterURL, contentMode: .fit)
+                    .frame(width: 68, height: 68)
+                    .padding(8)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(channel.title)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(channel.genres.first ?? "Live TV")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.60))
+                        .lineLimit(1)
+                    if channel.tvArchiveEnabled {
+                        Text("↺ TV Archív")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(BrandTheme.accentCyan)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(width: 320, height: 108)
+            .background(LiquidGlassBackground(cornerRadius: 20, isFocused: isFocused))
+        }
+        .buttonStyle(
+            LiquidGlassCardButtonStyle(cornerRadius: 20) { focused in
+                isFocused = focused
+            }
+        )
     }
 }
